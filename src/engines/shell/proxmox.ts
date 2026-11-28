@@ -2323,9 +2323,16 @@ export function verifyProxmox(sys: System, check: object): { ok: boolean; label:
     return { ok, label: `${what} existe${parts.length ? ' ' + parts.join(', ') : ''}` }
   }
   if ('pve_respaldo' in check) {
-    const c = check as { pve_respaldo: number; almacenamiento?: string; cantidad?: number }
+    const c = check as { pve_respaldo: number; almacenamiento?: string; cantidad?: number; cantidad_min?: number; cantidad_max?: number }
     const n = [...(pve?.volumes.values() ?? [])].filter((v) => v.content === 'backup' && v.vmid === c.pve_respaldo && (!c.almacenamiento || v.storage === c.almacenamiento)).length
-    return { ok: c.cantidad !== undefined ? n === c.cantidad : n >= 1, label: `hay ${c.cantidad && c.cantidad > 1 ? `${c.cantidad} respaldos` : 'un respaldo'} de ${c.pve_respaldo}${c.almacenamiento ? ` en ${c.almacenamiento}` : ''}` }
+    const where = ` de ${c.pve_respaldo}${c.almacenamiento ? ` en ${c.almacenamiento}` : ''}`
+    if (c.cantidad_min !== undefined || c.cantidad_max !== undefined) {
+      const lo = c.cantidad_min ?? 1
+      const hi = c.cantidad_max ?? Infinity
+      const range = hi === Infinity ? `al menos ${lo} respaldos` : `entre ${lo} y ${hi} respaldos`
+      return { ok: n >= lo && n <= hi, label: `hay ${range}${where}` }
+    }
+    return { ok: c.cantidad !== undefined ? n === c.cantidad : n >= 1, label: `hay ${c.cantidad && c.cantidad > 1 ? `${c.cantidad} respaldos` : 'un respaldo'}${where}` }
   }
   if ('pve_almacenamiento' in check) {
     const c = check as { pve_almacenamiento: string; tipo?: string; contenido_incluye?: string; activo?: boolean; existe?: boolean }

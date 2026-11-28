@@ -131,8 +131,9 @@ pasos:
       Probá primero sin borrar nada (--dry-run 1) qué quedaría con 7 diarias, 4 semanales y 6
       mensuales, y después aplicalo de verdad.
     verificar:
-      - { pve_respaldo: 100, almacenamiento: pbs01, cantidad: 11 }
-      - { pve_respaldo: 101, almacenamiento: pbs01, cantidad: 10 }
+      # Cuántas quedan depende de en qué día de la semana y del mes cae hoy (como en un PBS real).
+      - { pve_respaldo: 100, almacenamiento: pbs01, cantidad_min: 10, cantidad_max: 13 }
+      - { pve_respaldo: 101, almacenamiento: pbs01, cantidad_min: 9, cantidad_max: 12 }
     pistas:
       - "pvesm prune-backups pbs01 --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --dry-run 1"
       - "El mismo comando sin --dry-run lo aplica."
@@ -151,7 +152,7 @@ pasos:
       que diga para qué es ("erp01 antes de actualizar"). Comprobá que la retención no la toca.
     verificar:
       - { comando_usado: "--protected 1" }
-      - { pve_respaldo: 101, almacenamiento: pbs01, cantidad: 11 }
+      - { pve_respaldo: 101, almacenamiento: pbs01, cantidad_min: 10, cantidad_max: 13 }
     pistas:
       - "vzdump 101 --storage pbs01 --mode snapshot --protected 1 --notes-template '{{guestname}} antes de actualizar'"
       - "Después, volvé a correr la retención y mirá la lista."

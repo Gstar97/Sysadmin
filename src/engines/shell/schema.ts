@@ -898,7 +898,8 @@ const singleCheckSchema = z.union([
   z.strictObject({ pve_encendido: z.string(), encendido: z.boolean().optional() }),
   z.strictObject({ pve_ct: z.number().int(), existe: z.boolean().optional(), estado: z.enum(['running', 'stopped']).optional(), nombre: z.string().optional(), instantanea: z.string().optional(), config: z.record(z.string(), z.string()).optional(), nodo: z.string().optional() }),
   /** Respaldos de un invitado (en un almacenamiento): al menos uno, o exactamente cantidad. */
-  z.strictObject({ pve_respaldo: z.number().int(), almacenamiento: z.string().optional(), cantidad: z.number().int().optional() }),
+  /** Respaldos de una VM; cantidad exacta, o un rango (cantidad_min/cantidad_max) cuando depende de la fecha, como la retención por semanas y meses. */
+  z.strictObject({ pve_respaldo: z.number().int(), almacenamiento: z.string().optional(), cantidad: z.number().int().optional(), cantidad_min: z.number().int().optional(), cantidad_max: z.number().int().optional() }),
   z.strictObject({ pve_almacenamiento: z.string(), tipo: z.string().optional(), contenido_incluye: z.string().optional(), activo: z.boolean().optional(), existe: z.boolean().optional() }),
   z.strictObject({ pve_puente: z.string(), vlan_aware: z.boolean().optional(), puerto: z.string().optional(), direccion: z.string().optional() }),
   z.strictObject({ pve_usuario: z.string(), rol: z.string().optional(), ruta_acl: z.string().optional() }),

@@ -1,0 +1,78 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: Alguien entra a un servidor con permisos de administrador y borra /var/log/secure. ¿Qué evita que se pierda el rastro?
+  opciones:
+    - { texto: "Que los logs ya se hayan enviado a un servidor central al que ese equipo no puede borrar", correcta: true, explicacion: "La copia central no depende del equipo comprometido." }
+    - { texto: "logrotate", explicacion: "Rota los archivos en el mismo equipo." }
+    - { texto: "Tener el disco en RAID 1", explicacion: "El borrado se replica en los dos discos." }
+    - { texto: "journald", explicacion: "También está en el mismo equipo." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué es la retención de logs?
+  opciones:
+    - { texto: "Cuánto tiempo se guarda cada tipo de log y dónde", correcta: true, explicacion: "Por ejemplo, 30 días a mano y un año archivado." }
+    - { texto: "El tiempo que tarda un log en llegar al servidor central", explicacion: "No." }
+    - { texto: "La cola que guarda los mensajes si el central no responde", explicacion: "Eso es la cola del agente." }
+    - { texto: "El nivel mínimo de severidad que se guarda", explicacion: "Eso es un filtro." }
+- id: p03
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Qué le falta al formato syslog clásico (RFC 3164) que sí tiene RFC 5424?
+  opciones:
+    - { texto: "El año y la zona horaria", correcta: true, explicacion: "\"Nov 23 14:02:11\" no dice de qué año ni de qué zona." }
+    - { texto: "El nombre del equipo", explicacion: "Está en los dos." }
+    - { texto: "El mensaje", explicacion: "Está en los dos." }
+    - { texto: "La prioridad", explicacion: "Los dos la llevan entre < y >." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Un mensaje llega con prioridad <86>. ¿Qué facilidad y severidad tiene? (facilidad × 8 + severidad; authpriv es 10, info es 6)
+  opciones:
+    - { texto: "authpriv.info", correcta: true, explicacion: "10 × 8 + 6 = 86." }
+    - { texto: "auth.info", explicacion: "auth es 4: daría 38." }
+    - { texto: "authpriv.err", explicacion: "err es 3: daría 83." }
+    - { texto: "local0.info", explicacion: "local0 es 16: daría 134." }
+- id: p05
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: Estas dos líneas se generaron con un segundo de diferencia. ¿Qué pasa?
+  salida: |
+    $ sudo cat /var/log/remote/web01/prueba.log /var/log/remote/db01/prueba.log
+    Nov 23 14:07:22 web01 prueba: hola desde web01
+    Nov 23 14:00:23 db01 prueba: hola desde db01
+  opciones:
+    - { texto: "El reloj de db01 está siete minutos atrasado: hay que revisar su sincronización con chronyc tracking", correcta: true, explicacion: "Cada equipo pone la hora de su propio reloj." }
+    - { texto: "El mensaje de db01 tardó siete minutos en llegar", explicacion: "La hora la pone el que lo genera, no el que lo recibe." }
+    - { texto: "rsyslog ordena mal los archivos", explicacion: "No." }
+    - { texto: "db01 está en otra zona horaria", explicacion: "Una zona distinta movería horas enteras, no siete minutos." }
+- id: p06
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Para qué sirve centralizar los logs? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "Buscar en todos los equipos a la vez", correcta: true, explicacion: "Una sola búsqueda." }
+    - { texto: "Cruzar por hora lo que pasó en varios equipos", correcta: true, explicacion: "Correlacionar." }
+    - { texto: "Alertar por patrones, como muchos inicios de sesión fallidos", correcta: true, explicacion: "Lección 6.5.4." }
+    - { texto: "Que los servidores generen menos logs", explicacion: "Generan lo mismo: se juntan en otro lugar." }
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Por qué conviene que una aplicación escriba sus logs en JSON?
+  opciones:
+    - { texto: "Porque cada dato es un campo con nombre que se puede filtrar sin expresiones regulares", correcta: true, explicacion: "user, status, ms quedan separados." }
+    - { texto: "Porque ocupa menos espacio que el texto", explicacion: "Suele ocupar más." }
+    - { texto: "Porque es el único formato que acepta rsyslog", explicacion: "rsyslog acepta cualquier texto." }
+    - { texto: "Porque no necesita hora", explicacion: "La necesita igual." }
+- id: p08
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: En Windows, ¿qué ID de evento del registro Security indica que se eliminó una cuenta de usuario?
+  opciones:
+    - { texto: "4726", correcta: true, explicacion: "A user account was deleted." }
+    - { texto: "4625", explicacion: "Inicio de sesión fallido." }
+    - { texto: "4624", explicacion: "Inicio de sesión correcto." }
+    - { texto: "4720", explicacion: "Cuenta creada." }

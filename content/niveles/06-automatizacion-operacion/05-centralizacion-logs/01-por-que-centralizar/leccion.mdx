@@ -1,0 +1,102 @@
+---
+id: n6-m5-l1
+titulo: Por qué centralizar
+minutos: 90
+objetivos:
+  - Explicar para qué sirve juntar los logs en un lugar central (búsqueda, correlación, auditoría y alertas) y qué es la retención.
+  - Reconocer los formatos de los logs (syslog RFC 3164 y RFC 5424, JSON) y por qué conviene que tengan estructura.
+  - Entender por qué todos los equipos tienen que tener la hora sincronizada, y detectar y corregir uno que no la tiene.
+glosario: [centralizacion-logs, syslog-rfc5424, retencion-logs, correlacion-eventos]
+verificado: 2026-11
+---
+
+import arq from './arquitectura.svg?raw'
+import arqDatos from './arquitectura.yaml'
+import ejRfc from './ej-rfc5424.yaml'
+import ejHora from './ej-hora.yaml'
+
+Con un servidor, los logs se miran con journalctl y alcanza. Con veinte, un problema obliga a entrar a cada uno, buscar en archivos distintos y comparar horas a ojo. Y si alguien entró a un equipo y borró sus huellas, los logs que quedaban ahí ya no sirven. **Centralizar** es que cada equipo mande sus logs a un lugar que los guarda, permite buscar en todos a la vez y avisa cuando aparece algo raro. En el módulo anterior las métricas decían "algo anda mal"; los logs dicen **qué** pasó.
+
+<AntesDeEmpezar>
+- Logs del sistema: journald y rsyslog (lección 1.3.5).
+- Hora y sincronización con chrony (lección 1.5.4).
+- El Visor de eventos de Windows (lección 3.5.4).
+</AntesDeEmpezar>
+
+## Para qué sirve
+
+<DiagramaInteractivo datos={arqDatos} svg={arq} alt="A la izquierda, de dónde salen los logs: Linux con journald y /var/log, Windows con el Visor de eventos, equipos de red con syslog por UDP 514 y aplicaciones con archivos, mejor en JSON, todos con la misma hora por NTP. En el medio, quién los manda: rsyslog por TCP 514 o TLS en el 6514, Grafana Alloy con archivos y journal, y Windows Event Forwarding, con cola para no perder mensajes si el central se cae. A la derecha, la plataforma central (Loki, Elastic, OpenSearch o Graylog), que guarda con retención, busca y correlaciona por equipo, programa y hora, y avisa y audita. Abajo, una línea en formato RFC 5424 con sus partes y el mismo dato en JSON." />
+
+- **Buscar en todo a la vez.** "¿Desde qué equipos intentaron entrar como root esta semana?" es una búsqueda, no veinte sesiones de SSH.
+- **Correlacionar.** Un error en la aplicación a las 14:02:11, un aviso de la base a las 14:02:10 y un corte de red a las 14:02:09 son la misma historia contada por tres equipos. Juntos, por hora, se ve la causa.
+- **Auditoría.** Quién hizo qué y cuándo: quién borró un usuario, quién cambió una regla de firewall. Si los logs solo están en el equipo, quien entró con permisos de administrador los puede borrar; en el servidor central no.
+- **Alertas.** Veinte contraseñas fallidas en un minuto, un disco con errores de lectura, un servicio que se reinicia cada cinco minutos: patrones que nadie ve mirando un archivo a mano (lección 6.5.4).
+
+## Retención: cuánto se guarda
+
+Los logs ocupan, y mucho: un servidor web con tráfico puede generar varios GB por día. Por eso se define una **retención**: cuánto tiempo se guarda cada cosa y dónde.
+
+- Lo reciente (por ejemplo, 30 días) en almacenamiento rápido, para buscar al instante.
+- Lo viejo (un año o más) comprimido y archivado en almacenamiento barato, para auditorías.
+- Algunos logs tienen plazos que no se eligen: los de seguridad y accesos suelen tener que guardarse por exigencias legales o de normas (por ejemplo, PCI DSS para quien procesa tarjetas pide un año). Lo define cada empresa con su área legal.
+- Al revés también: los logs pueden tener datos personales (direcciones IP, nombres de usuario, correos), y guardarlos de más también es un riesgo.
+
+## Formatos
+
+**Syslog** es el formato y el protocolo histórico de los logs de Unix. El clásico (RFC 3164) es el de /var/log/messages:
+
+```text
+Nov 23 14:02:11 web01 sshd[1822]: Failed password for ana from 203.0.113.50 port 51234 ssh2
+```
+
+No tiene año ni zona horaria, y el resto es texto libre. **RFC 5424** es la versión moderna: hora completa con zona, el programa y el proceso separados, y datos estructurados opcionales.
+
+<Emparejar ejercicio={ejRfc} />
+
+Las aplicaciones modernas suelen escribir en **JSON**: cada dato es un campo con nombre, y la plataforma puede filtrar por `user` o por `status` sin tener que adivinar con expresiones regulares dónde empieza y termina cada cosa.
+
+```json
+{"time":"2026-11-23T14:02:11.412-03:00","host":"web01","app":"tienda-api","level":"error","msg":"pago rechazado","user":"ana","status":502,"ms":3012}
+```
+
+En Windows, cada evento ya tiene estructura: registro (Security, System, Application), ID (4625 es un inicio de sesión fallido, 4726 un usuario eliminado), equipo, usuario y datos propios de cada tipo.
+
+## La hora lo es todo
+
+Para correlacionar, todos los equipos tienen que tener **la misma hora**. Un servidor con el reloj corrido siete minutos hace que sus líneas aparezcan antes o después de lo que pasó, y una investigación entera puede apuntar al equipo equivocado. Por eso:
+
+- Todos los equipos sincronizan con NTP (chrony en Linux, el servicio de hora de Windows, que en un dominio toma la hora de los controladores de dominio).
+- Se monitorea que lo estén: un servidor sin sincronizar es una alerta, no un detalle.
+- Los formatos con zona horaria (RFC 5424, ISO 8601 en JSON) evitan confusiones entre equipos en distintas zonas. Muchas empresas usan UTC en todos los servidores.
+
+<Terminal ejercicio={ejHora} />
+
+<EnSimple>
+Centralizar los logs es que cada equipo mande lo suyo a un lugar que guarda todo, permite buscar en todos a la vez, cruzar lo que pasó en varios equipos y conservar una copia que nadie puede borrar desde el equipo afectado. Se define cuánto tiempo se guarda cada cosa. Los formatos con estructura (RFC 5424, JSON, los eventos de Windows) se filtran mucho mejor que el texto libre, y nada de esto sirve si los relojes no están sincronizados.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Centralizar todo sin pensar">
+    Mandar cada línea de depuración de cada aplicación llena el disco y la factura. Se decide qué se manda y con qué nivel: lo de seguridad y los errores siempre; el detalle, solo si se va a usar.
+  </ErrorComun>
+  <ErrorComun titulo="Relojes sin sincronizar">
+    Las líneas de un equipo aparecen minutos antes o después de lo que pasó y la investigación apunta al lugar equivocado. chrony en todos los equipos, y monitorear que esté sincronizado.
+  </ErrorComun>
+  <ErrorComun titulo="Logs con contraseñas o datos personales">
+    Una aplicación que escribe el cuerpo de cada pedido puede dejar contraseñas o tarjetas en los logs, y ahora están en un servidor más. Revisar qué se escribe antes de centralizar.
+  </ErrorComun>
+  <ErrorComun titulo="El servidor central sin protección">
+    Si todos pueden borrar o editar los logs centralizados, la auditoría no vale. Acceso mínimo, y que los equipos solo puedan mandar, nunca borrar.
+  </ErrorComun>
+  <ErrorComun titulo="UDP sin saberlo">
+    El syslog clásico por UDP no confirma la entrega: si el servidor central no está, los mensajes se pierden sin aviso. Para lo importante, TCP (o TLS) con cola.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- Centralizar sirve para buscar en todos los equipos, correlacionar por hora, auditar y alertar por patrones.
+- La retención define cuánto se guarda y dónde: lo reciente a mano, lo viejo archivado; a veces la ley fija el plazo.
+- Syslog clásico (RFC 3164): sin año ni zona. RFC 5424: hora completa, programa y PID. JSON: campos con nombre.
+- Windows tiene eventos con estructura (registro, ID, usuario): 4625 inicio fallido, 4726 usuario eliminado.
+- Sin hora sincronizada (chrony, NTP) no hay correlación posible.
+</Resumen>
