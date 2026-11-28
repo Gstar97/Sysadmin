@@ -1,0 +1,36 @@
+---
+titulo: Loki y Alloy recolectando logs de todos los servidores del laboratorio, con alerta por intentos de inicio de sesión fallidos
+horas: 3
+verificacion:
+  - Resolví el laboratorio simulado completo.
+  - Loki en mon01 recibe los logs de web01, db01 y win01, con 31 días de retención y el 3100 abierto solo para la red del laboratorio.
+  - Desde Grafana busco en todos los equipos a la vez y tengo un tablero de accesos de Linux y Windows.
+  - Las alertas de accesos fallidos de Linux y de Windows llegan por Alertmanager, y las probé.
+  - Las configuraciones de Loki, Alloy, las reglas y el tablero están en el repositorio.
+---
+
+import sim from './lab-logs-sim.yaml'
+import pasos from './lab-logs.yaml'
+
+## Objetivo
+
+Que todo lo que pasa en los servidores del laboratorio quede en un solo lugar, buscable desde Grafana al lado de las métricas, y que un intento de entrar por la fuerza te avise solo. Al terminar, el monitoreo del módulo 6.4 tiene su otra mitad: las métricas dicen que algo anda mal y los logs dicen qué.
+
+## Qué necesitás
+
+- La plataforma para la parte 1.
+- Para la parte 2: mon01 del laboratorio del módulo 6.4 (con Grafana y Alertmanager andando), web01 y db01, y win01 con Windows Server 2025.
+
+## Parte 1: en el laboratorio simulado
+
+<Terminal ejercicio={sim} />
+
+## Parte 2: en tus máquinas virtuales
+
+<PasosGuiados ejercicio={pasos} />
+
+## Para pensar
+
+1. Alguien entra a web01 con una contraseña robada y borra /var/log/auth.log. ¿Qué queda en Loki? ¿Y si además para Alloy antes de hacer lo que vino a hacer?
+2. Mirá cuántas líneas por minuto manda cada equipo. ¿Cuáles no le sirven a nadie? ¿Cómo las descartarías antes de mandarlas?
+3. La alerta de accesos fallidos, ¿te despertaría a las 3 de la mañana? ¿Qué harías al recibirla (escribilo como runbook)?

@@ -1,0 +1,175 @@
+tipo: troubleshooting
+titulo: ¿Quién borró el usuario ayer a la tarde?
+descripcion: >-
+  Incidente simulado. Un estudio contable de 60 personas tiene Active Directory (dc01 y dc02,
+  Windows Server 2025) y servidores Linux. sync01 (Rocky Linux) corre todas las noches a las 02:00
+  un script en Python que da de baja en AD a quienes RR.HH. marca como egresados, con la cuenta de
+  servicio svc-sync. Los eventos de los controladores de dominio (por Windows Event Forwarding) y
+  los logs de los servidores Linux (por Alloy) llegan a Loki. Cada decisión suma minutos.
+inicio: n1
+nodos:
+  n1:
+    situacion: >-
+      Lunes, 08:20. Marina López, del área contable, no puede iniciar sesión en su equipo ni en el
+      sistema de liquidación de sueldos, y hoy cierra la quincena. El viernes salió a las 18:00 sin
+      problemas.
+    evidencia:
+      - titulo: En dc01
+        contenido: |2
+            PS C:\> Get-ADUser mlopez
+            Get-ADUser : Cannot find an object with identity: 'mlopez' under: 'DC=estudio,DC=local'.
+            PS C:\> (Get-ADOptionalFeature 'Recycle Bin Feature').EnabledScopes
+            CN=Partitions,CN=Configuration,DC=estudio,DC=local
+    opciones:
+      - texto: "Restaurarla desde la Papelera de reciclaje de AD (Get-ADObject -IncludeDeletedObjects y Restore-ADObject) y después investigar"
+        ir_a: n_restaurada
+        minutos: 10
+      - texto: Crear la cuenta mlopez de nuevo con los mismos datos
+        ir_a: n1
+        minutos: 30
+        consecuencia: >-
+          La cuenta nueva tiene otro SID: no está en ninguno de sus grupos, no tiene permisos en las
+          carpetas compartidas ni en el sistema de sueldos, y su perfil no la reconoce. Marina sigue
+          sin poder trabajar y ahora hay dos objetos con su nombre (uno en la papelera). La papelera
+          estaba activada justamente para esto.
+      - texto: No tocar nada hasta saber quién fue
+        ir_a: n1
+        minutos: 45
+        consecuencia: >-
+          Marina pasa la mañana sin trabajar en el día del cierre. Restaurar la cuenta no borra
+          ninguna evidencia: el evento de la eliminación ya está en los logs del controlador y en
+          Loki. Primero se recupera el servicio, después se investiga.
+  n_restaurada:
+    situacion: >-
+      08:32. La cuenta vuelve con sus grupos y su SID, y Marina entra. En Loki, buscás el evento de
+      la eliminación.
+    evidencia:
+      - titulo: "logcli query --from=... '{job=\"windows\"} |= \"4726\" |= \"mlopez\"' (ayer)"
+        contenido: |2
+            2026-11-27T21:42:07Z {host="dc02"} EventID=4726 A user account was deleted.
+              Subject:      Account Name: svc-sync    Account Domain: ESTUDIO    Logon ID: 0x8F3A21C
+              Target:       Account Name: mlopez      Account Domain: ESTUDIO
+      - titulo: Nota
+        contenido: |2
+            Loki muestra la hora en UTC: 21:42:07Z es 18:42:07 en Argentina (UTC-3).
+    opciones:
+      - texto: "Ver desde dónde se conectó svc-sync: los inicios de sesión (4624) en dc02 con ese Logon ID, alrededor de las 18:42"
+        ir_a: n_origen
+        minutos: 15
+      - texto: Deshabilitar svc-sync y cambiarle la contraseña ya, porque la robaron
+        ir_a: n_restaurada
+        minutos: 20
+        consecuencia: >-
+          Todavía no sabés si la robaron. Esta noche el script de bajas falla y RR.HH. reclama dos
+          egresos que no se aplicaron; y si fue alguien de adentro con acceso a sync01, cambiar la
+          contraseña no cambia nada, porque el script la lee de su archivo. Primero, de dónde vino.
+      - texto: Preguntarle a RR.HH. si marcó a Marina como egresada
+        ir_a: n_restaurada
+        minutos: 20
+        consecuencia: >-
+          RR.HH. revisa su sistema: Marina está activa y no hubo cambios el viernes. Además, el script
+          corre a las 02:00 y la cuenta se borró a las 18:42: algo distinto pasó.
+  n_origen:
+    situacion: >-
+      svc-sync se conectó desde la IP de sync01, un segundo antes de la eliminación. Pero el script
+      corre a las 02:00, no a las 18:42. Buscás en Loki qué pasó en sync01 a esa hora.
+    evidencia:
+      - titulo: dc02, evento 4624
+        contenido: |2
+            2026-11-27T21:42:06Z {host="dc02"} EventID=4624 An account was successfully logged on.
+              Logon Type: 3    Account Name: svc-sync    Logon ID: 0x8F3A21C
+              Source Network Address: 192.168.10.45 (sync01)
+      - titulo: "logcli query '{host=\"sync01\"}' entre las 21:35Z y las 21:50Z"
+        contenido: |2
+            2026-11-27T21:43:10Z {unit="sshd.service"} Accepted publickey for jperez from 10.8.0.14 port 52811 ssh2
+            2026-11-27T21:44:56Z {unit="session-41.scope"} sudo: jperez : TTY=pts/1 ; PWD=/opt/sync ; USER=root ; COMMAND=/opt/sync/bajas.py --aplicar --archivo /home/jperez/bajas-prueba.csv
+            2026-11-27T21:45:03Z {unit="session-41.scope"} sudo: pam_unix(sudo:session): session closed for user root
+    opciones:
+      - texto: Revisar la hora de sync01 antes de sacar conclusiones
+        ir_a: n_hora
+        minutos: 10
+      - texto: En sync01 no pasó nada a las 21:42Z; alguien usó la contraseña de svc-sync desde otro equipo con la IP de sync01
+        ir_a: n_origen
+        minutos: 30
+        consecuencia: >-
+          Pasás media hora buscando un equipo que se haga pasar por sync01, sin encontrar nada. La
+          sesión de jperez y la ejecución del script están ahí, apenas tres minutos después: es
+          demasiada coincidencia para no revisar si los relojes coinciden.
+      - texto: Correr el script con el mismo archivo para ver qué hace
+        ir_a: n_origen
+        minutos: 20
+        consecuencia: >-
+          Con --aplicar, el script vuelve a borrar a mlopez y a los otros dos usuarios de prueba del
+          archivo (que por suerte no existían). Nunca se reproduce un incidente en producción con la
+          misma acción que lo causó.
+  n_hora:
+    situacion: >-
+      El reloj de sync01 está corrido casi tres minutos. Con la hora corregida, la historia cierra.
+    evidencia:
+      - titulo: ssh sync01 chronyc tracking
+        contenido: |2
+            Reference ID    : 00000000 ()
+            Stratum         : 0
+            System time     : 171.204611013 seconds fast of NTP time
+            Leap status     : Not synchronised
+      - titulo: La misma secuencia con la hora corregida (171 segundos menos)
+        contenido: |2
+            18:40:19  jperez entra a sync01 desde la VPN
+            18:42:05  jperez corre con sudo bajas.py --aplicar con bajas-prueba.csv
+            18:42:06  svc-sync inicia sesión en dc02 desde sync01
+            18:42:07  4726: svc-sync elimina mlopez
+            18:42:12  termina el sudo de jperez
+      - titulo: /home/jperez/bajas-prueba.csv
+        contenido: |2
+            usuario,fecha_baja
+            mlopez,2026-11-27
+            prueba1,2026-11-27
+            prueba2,2026-11-27
+    opciones:
+      - texto: "Hablar con jperez, mostrándole la secuencia, para entender qué quiso hacer, y arreglar lo que permitió el error"
+        ir_a: n_prevenir
+        minutos: 20
+      - texto: Quitarle a jperez el acceso a sync01 y reportarlo a la dirección
+        ir_a: n_hora
+        minutos: 15
+        consecuencia: >-
+          jperez estaba probando una mejora del script que le pidieron y usó un nombre real de
+          ejemplo sin darse cuenta de que --aplicar borra de verdad. Castigar el error enseña a
+          esconder los próximos; el problema de fondo es que un script de prueba podía borrar
+          usuarios de producción sin que nada lo frenara.
+  n_prevenir:
+    situacion: >-
+      jperez confirma: probaba una versión nueva del script con un archivo propio y no sabía que
+      --aplicar borraba de verdad. La cuenta está restaurada y nadie hizo nada malicioso. Falta que
+      no se repita.
+    evidencia:
+      - titulo: Lo que dejó pasar el incidente
+        contenido: |2
+            - El script borra en el acto con --aplicar; no hay modo de prueba por defecto.
+            - svc-sync puede borrar cualquier usuario del dominio.
+            - Se pueden probar cambios del script directamente en sync01, en producción.
+            - sync01 tenía el reloj corrido y nadie lo sabía.
+            - Nadie se enteró de una eliminación de cuenta un viernes a las 18:42.
+    opciones:
+      - texto: "Capas: el script deshabilita y mueve a una OU de bajas (y borra a los 30 días) con --dry-run por defecto; svc-sync con permisos delegados solo sobre esa tarea; pruebas en un entorno aparte y cambios por pull request; chrony en sync01 con alerta si no sincroniza; y una alerta de Loki por eventos 4726 fuera del horario del script"
+        ir_a: n_ok
+        minutos: 60
+      - texto: Prohibir los scripts de bajas y hacerlas a mano
+        ir_a: n_prevenir
+        minutos: 10
+        consecuencia: >-
+          Las bajas manuales se olvidan: una cuenta de alguien que se fue queda activa meses, que es
+          un riesgo mayor que el que se quiso evitar. El script está bien; lo que faltaba eran
+          límites alrededor.
+  n_ok:
+    final: exito
+    resumen: >-
+      Primero se recuperó el servicio: la Papelera de reciclaje de AD devolvió la cuenta con su SID y
+      sus grupos en minutos, sin borrar ninguna evidencia. Después, los logs centralizados contaron la
+      historia: el evento 4726 en dc02 dijo quién (svc-sync), el 4624 dijo desde dónde (sync01) y los
+      logs de sync01 dijeron qué se ejecutó y quién lo hizo. Pero la correlación solo cerró después de
+      corregir la hora de sync01, que estaba casi tres minutos adelantada. No fue un ataque, sino un
+      error en un proceso sin límites: un script de prueba que podía borrar en producción con una
+      cuenta con demasiados permisos. Se arregló con capas (baja en dos tiempos, modo de prueba por
+      defecto, mínimo privilegio, pruebas fuera de producción, hora sincronizada y una alerta por
+      eliminaciones fuera de horario) y hablando del error en lugar de buscar un culpable.

@@ -1,0 +1,180 @@
+tipo: terminal
+shell: bash
+titulo: Los logs de todo el laboratorio en Loki, con una alerta por accesos fallidos
+descripcion: >-
+  mon01 (192.168.10.30, Rocky Linux 10) tiene instalados Loki, logcli, Grafana, Alertmanager (que
+  ya manda por correo a ana@localhost), Postfix y jq. web01 (Ubuntu) y db01 (Rocky Linux) tienen
+  Alloy instalado, sin configurar. Entrás a los dos por SSH con clave, con sudo; ana lee su correo
+  con mail.
+estado_inicial:
+  distro: rocky
+  hostname: mon01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+  paquetes: { instalados: [loki, logcli, grafana, alertmanager, postfix, s-nail, jq] }
+  servicios: { alertmanager: { activo: true, habilitado: true }, postfix: { activo: true, habilitado: true } }
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.30/24, estado: UP }
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.11 web01\n192.168.10.21 db01\n192.168.10.30 mon01\n" }
+    /etc/alertmanager/alertmanager.yml:
+      contenido: |
+        global:
+          smtp_smarthost: "localhost:25"
+          smtp_from: "alertas@mon01.lab"
+          smtp_require_tls: false
+        route:
+          receiver: "correo"
+          group_by: ["alertname", "host"]
+        receivers:
+          - name: "correo"
+            email_configs:
+              - to: "ana@localhost"
+  servidores:
+    - hostname: web01
+      ip: 192.168.10.11
+      distro: ubuntu
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      paquetes: { instalados: [alloy] }
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.30 mon01\n" }
+    - hostname: db01
+      ip: 192.168.10.21
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      paquetes: { instalados: [alloy] }
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.30 mon01\n" }
+pasos:
+  - consigna: >-
+      Arrancá y habilitá Loki y abrí el 3100/tcp de forma permanente, pero solo para la red del
+      laboratorio (192.168.10.0/24), con una regla rica. Comprobá que responde.
+    verificar:
+      - { servicio: loki, activo: true, habilitado: true }
+      - { firewall_permite: 3100/tcp, desde: 192.168.10.11 }
+      - { firewall_permite: 3100/tcp, desde: 203.0.113.10, permite: false }
+      - { salida_contiene: ready }
+    pistas:
+      - "sudo systemctl enable --now loki"
+      - "firewall-cmd --permanent --add-rich-rule='rule family=\"ipv4\" source address=\"192.168.10.0/24\" port port=\"3100\" protocol=\"tcp\" accept' y --reload."
+    solucion:
+      - sudo systemctl enable --now loki
+      - sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="3100" protocol="tcp" accept' && sudo firewall-cmd --reload
+      - curl -s localhost:3100/ready
+    explicacion: >-
+      Loki no tiene autenticación en esta configuración: cualquiera que llegue al 3100 puede mandar
+      logs falsos o leer todos. Por eso se abre solo para los equipos que mandan (y Grafana); en
+      producción, además, va detrás de un proxy con TLS y autenticación.
+  - consigna: >-
+      Escribí un solo /etc/alloy/config.alloy que sirva para todos los servidores: que lea el
+      journal (job journal, host igual al nombre del equipo, y la unidad de systemd en la etiqueta
+      unit) y lo mande a mon01. Copialo a web01 y a db01, validalo y arrancá Alloy en los dos.
+    verificar:
+      - { en: web01, verificar: { servicio: alloy, activo: true, habilitado: true } }
+      - { en: db01, verificar: { servicio: alloy, activo: true, habilitado: true } }
+      - { loki_lineas: '{host="web01", job="journal"}' }
+      - { loki_lineas: '{host="db01", job="journal"}' }
+    pistas:
+      - "El mismo de la lección 6.5.3 para db01: loki.relabel con la regla de __journal__systemd_unit, loki.source.journal y loki.write."
+      - "Escribilo en mon01 (por ejemplo en ~/config.alloy), pasalo con scp y movelo con sudo a /etc/alloy/."
+      - "logcli labels host tiene que mostrar los dos."
+    solucion:
+      - |-
+        cat > ~/config.alloy <<'EOF'
+        loki.relabel "journal" {
+          forward_to = []
+
+          rule {
+            source_labels = ["__journal__systemd_unit"]
+            target_label  = "unit"
+          }
+        }
+
+        loki.source.journal "sistema" {
+          forward_to    = [loki.write.mon01.receiver]
+          relabel_rules = loki.relabel.journal.rules
+          labels        = {job = "journal", host = constants.hostname}
+        }
+
+        loki.write "mon01" {
+          endpoint {
+            url = "http://mon01:3100/loki/api/v1/push"
+          }
+        }
+        EOF
+      - scp ~/config.alloy web01:/tmp/config.alloy
+      - scp ~/config.alloy db01:/tmp/config.alloy
+      - ssh web01 "sudo mv /tmp/config.alloy /etc/alloy/config.alloy && sudo alloy validate /etc/alloy/config.alloy && sudo systemctl enable --now alloy"
+      - ssh db01 "sudo mv /tmp/config.alloy /etc/alloy/config.alloy && sudo alloy validate /etc/alloy/config.alloy && sudo systemctl enable --now alloy"
+      - logcli labels host
+    explicacion: >-
+      Un solo archivo para todos es lo que después reparte Ansible: constants.hostname pone el nombre
+      de cada equipo, así que no hay que tocar nada por servidor. Con el journal se lee todo lo de
+      systemd en Rocky y en Ubuntu, sin pelear con permisos de archivos.
+  - consigna: >-
+      Conectá Grafana a Loki: provisioná el origen de datos Loki (uid loki, http://localhost:3100) en
+      /etc/grafana/provisioning/datasources/loki.yaml, arrancá y habilitá Grafana y comprobá por la
+      API que el origen funciona.
+    verificar:
+      - { servicio: grafana-server, activo: true, habilitado: true }
+      - { grafana_datasource: Loki, tipo: loki, funciona: true }
+    pistas:
+      - "apiVersion: 1 y datasources con name, type, uid y url."
+      - "curl -s -u admin:admin localhost:3000/api/datasources/uid/loki/health"
+    solucion:
+      - |-
+        sudo tee /etc/grafana/provisioning/datasources/loki.yaml >/dev/null <<'EOF'
+        apiVersion: 1
+        datasources:
+          - name: Loki
+            type: loki
+            uid: loki
+            url: http://localhost:3100
+        EOF
+      - sudo systemctl enable --now grafana-server
+      - curl -s -u admin:admin localhost:3000/api/datasources/uid/loki/health
+    explicacion: >-
+      En Grafana, Explore con el origen Loki permite hacer las mismas consultas que logcli, con el
+      rango de tiempo arriba y un gráfico del volumen de líneas. En la parte 2 vas a armar un tablero.
+  - consigna: >-
+      Creá la regla /var/lib/loki/rules/fake/accesos.yml: una alerta AccesosFallidos cuando un
+      equipo tiene más de 20 líneas de sshd con "Failed password" o "Invalid user" en 5 minutos,
+      durante 1 minuto, severity warning. Probala: desde mon01, intentá entrar 25 veces a web01
+      con un usuario que no existe, esperá lo necesario y comprobá que te llegó el correo.
+    verificar:
+      - { archivo: /var/lib/loki/rules/fake/accesos.yml, contenido_incluye: count_over_time }
+      - { alertmanager_alerta: AccesosFallidos }
+      - { salida_contiene: "AccesosFallidos web01" }
+    pistas:
+      - "En Ubuntu la unidad de SSH es ssh.service y en Rocky sshd.service: unit=~\"sshd?.service\"."
+      - "expr: sum by (host) (count_over_time({job=\"journal\", unit=~\"sshd?.service\"} |~ \"Failed password|Invalid user\" [5m])) > 20"
+      - "for i in $(seq 25); do ssh -o BatchMode=yes intruso@web01 true; done, después sleep 60 (el for) y sleep 30 (el group_wait), y mail -H."
+    solucion:
+      - |-
+        sudo tee /var/lib/loki/rules/fake/accesos.yml >/dev/null <<'EOF'
+        groups:
+          - name: accesos
+            rules:
+              - alert: AccesosFallidos
+                expr: |
+                  sum by (host) (count_over_time({job="journal", unit=~"sshd?.service"} |~ "Failed password|Invalid user" [5m])) > 20
+                for: 1m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "{{ $labels.host }}: {{ $value }} accesos fallidos por SSH en 5 minutos"
+        EOF
+      - for i in $(seq 25); do ssh -o BatchMode=yes intruso@web01 true; done
+      - sleep 60
+      - "curl -s localhost:3100/prometheus/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.host, .state] | @tsv'"
+      - sleep 30
+      - mail -H
+    explicacion: >-
+      Cada intento dejó una línea "Invalid user intruso" en el journal de web01, Alloy la mandó a
+      Loki, el ruler contó más de 20 en 5 minutos, esperó el for y la mandó a Alertmanager, que la
+      agrupó y la mandó por correo. Es el mismo camino que recorrería un ataque real.

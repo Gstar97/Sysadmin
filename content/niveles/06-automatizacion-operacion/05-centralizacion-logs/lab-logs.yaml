@@ -1,0 +1,105 @@
+tipo: pasos
+titulo: Los logs de tu laboratorio en Loki, Linux y Windows, con alertas
+descripcion: >-
+  Vas a sumar los logs al monitoreo del módulo 6.4: Loki en mon01, Alloy en web01, db01 y win01
+  (Windows Server 2025), Grafana para buscar y una alerta por accesos fallidos que llega al mismo
+  correo o chat que las del módulo anterior. mon01 necesita unos 20 GB libres más para los logs.
+  Calculá unas dos horas y media.
+pasos:
+  - titulo: Loki en mon01, con retención
+    detalle: >-
+      Instalá Loki y logcli desde el repositorio de Grafana (el mismo de Grafana en la lección
+      6.4.4). Antes de arrancarlo, agregá en /etc/loki/config.yml la retención: un compactor que
+      borre y 31 días de logs. Abrí el 3100 solo para la red del laboratorio.
+    archivo:
+      ruta: /etc/loki/config.yml (agregar al final)
+      contenido: |
+        compactor:
+          working_directory: /var/lib/loki/compactor
+          retention_enabled: true
+          delete_request_store: filesystem
+
+        limits_config:
+          retention_period: 744h
+    comandos:
+      - sudo dnf install -y loki logcli
+      - sudo systemctl enable --now loki
+      - sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="192.168.10.0/24" port port="3100" protocol="tcp" accept' && sudo firewall-cmd --reload
+      - curl -s localhost:3100/ready
+    comprobar: curl -s localhost:3100/ready responde ready, y journalctl -u loki no muestra errores de configuración.
+  - titulo: Alloy en los servidores Linux
+    detalle: >-
+      En web01 y db01: el repositorio de Grafana, el paquete alloy y el config.alloy de la parte 1
+      (journal con las etiquetas job, host y unit). En web01, sumá además el access log de nginx con
+      local.file_match y loki.source.file (job nginx). Si tenés el proyecto de Ansible del módulo
+      6.3, hacelo con un rol: el archivo es el mismo para todos los equipos.
+    comandos:
+      - sudo dnf install -y alloy
+      - sudo cp config.alloy /etc/alloy/config.alloy
+      - sudo alloy validate /etc/alloy/config.alloy
+      - sudo systemctl enable --now alloy
+      - logcli labels host
+    variantes:
+      - nombre: En Ubuntu
+        detalle: "El repositorio va en /etc/apt/sources.list.d/grafana.list con su clave en /etc/apt/keyrings/grafana.gpg, como en la lección 6.4.4."
+        comandos:
+          - sudo apt install -y alloy
+    comprobar: logcli labels host muestra web01 y db01, y logcli query '{job="nginx"}' trae líneas del access log.
+  - titulo: Alloy en Windows
+    detalle: >-
+      En win01, instalá Alloy para Windows (el instalador de github.com/grafana/alloy/releases) y
+      configurá C:\Program Files\GrafanaLabs\Alloy\config.alloy para leer el registro Security con
+      loki.source.windowsevent. Abrí en el firewall de mon01 el 3100 también para la IP de win01 si
+      está en otra red.
+    archivo:
+      ruta: C:\Program Files\GrafanaLabs\Alloy\config.alloy
+      contenido: |
+        loki.source.windowsevent "security" {
+          eventlog_name          = "Security"
+          xpath_query            = "*[System[(EventID=4624 or EventID=4625 or EventID=4720 or EventID=4726 or EventID=4732)]]"
+          use_incoming_timestamp = true
+          labels                 = {job = "windows", host = constants.hostname}
+          forward_to             = [loki.write.mon01.receiver]
+        }
+
+        loki.write "mon01" {
+          endpoint {
+            url = "http://mon01:3100/loki/api/v1/push"
+          }
+        }
+    comandos:
+      - Restart-Service Alloy
+      - Get-Service Alloy
+    comprobar: logcli query '{job="windows"}' trae eventos de win01 (por ejemplo, tus propios inicios de sesión, 4624).
+  - titulo: Buscar desde Grafana
+    detalle: >-
+      Provisioná el origen de datos Loki (uid loki) como en la parte 1. En Explore, probá las
+      consultas de la lección 6.5.4. Armá un tablero "Accesos" con un panel de logs ({unit=~"sshd?.service"}
+      |~ "Failed|Invalid"), un panel de serie de tiempo con los accesos fallidos por equipo y otro con
+      los eventos 4625 de Windows. Exportá el JSON del tablero al repositorio.
+    comandos:
+      - sudo systemctl restart grafana-server
+      - curl -s -u admin:TU_CLAVE localhost:3000/api/datasources/uid/loki/health
+    comprobar: El tablero muestra los accesos fallidos de Linux y de Windows en el mismo rango de tiempo.
+  - titulo: Alertas por accesos fallidos
+    detalle: >-
+      Creá en /var/lib/loki/rules/fake/ la regla AccesosFallidos de la parte 1 y otra para Windows
+      (más de 10 eventos 4625 en 5 minutos en un equipo). Asegurate de que ruler.alertmanager_url de
+      Loki apunte a tu Alertmanager, el del módulo 6.4, y que la ruta mande los warning al correo y,
+      si querés, al chat. Probalas: 25 intentos de SSH con un usuario que no existe contra web01, y
+      12 inicios de sesión con contraseña mal en win01.
+    comandos:
+      - for i in $(seq 25); do ssh -o BatchMode=yes intruso@web01 true; done
+      - curl -s localhost:3100/prometheus/api/v1/alerts | jq
+      - amtool alert query --alertmanager.url=http://localhost:9093
+    comprobar: Llegan las dos alertas (Linux y Windows) y, a los minutos, sus avisos de resueltas.
+  - titulo: Espacio y repositorio
+    detalle: >-
+      Después de un día, mirá cuánto ocupan los logs y calculá cuánto ocuparían 31 días. Guardá en el
+      repositorio de infraestructura config.yml de Loki, los config.alloy (Linux y Windows), las
+      reglas y el JSON del tablero, y sumá al README.txt qué se junta, cuánto tiempo se guarda y
+      cómo se agrega un equipo nuevo.
+    comandos:
+      - sudo du -sh /var/lib/loki
+      - git add loki alloy grafana && git commit -m "Logs centralizados en Loki" && git push
+    comprobar: El cálculo de 31 días entra con margen en el disco de mon01, y desde el repositorio se puede reconstruir todo.
