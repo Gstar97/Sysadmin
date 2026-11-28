@@ -1,0 +1,43 @@
+tipo: diagrama
+titulo: Anatomía de una consulta LogQL
+puntos:
+  - id: selector
+    titulo: El selector
+    area: { x: 2.3, y: 10.5, ancho: 22.1, alto: 39.5 }
+    texto: >-
+      Elige los streams por sus etiquetas, con los mismos operadores que PromQL. Es la única parte
+      que Loki tiene indexada, así que cuanto más precisa, menos tiene que leer: es lo que más
+      influye en lo rápida que es la consulta.
+  - id: filtros
+    titulo: Filtros de línea
+    area: { x: 26.3, y: 10.5, ancho: 22.1, alto: 39.5 }
+    texto: >-
+      Buscan texto en cada línea: |= contiene, != no contiene, |~ y !~ con expresiones regulares.
+      Conviene ponerlos antes del parser, porque descartar una línea por su texto es mucho más
+      barato que interpretarla.
+  - id: parser
+    titulo: Parsers
+    area: { x: 50.2, y: 10.5, ancho: 22.1, alto: 39.5 }
+    texto: >-
+      Convierten partes de la línea en etiquetas: json y logfmt para logs estructurados, pattern para
+      formatos fijos como el de nginx, y regexp con grupos con nombre para lo demás.
+  - id: formato
+    titulo: Filtros de etiqueta y formato
+    area: { x: 74.2, y: 10.5, ancho: 23.5, alto: 39.5 }
+    texto: >-
+      Con las etiquetas que sacó el parser se filtra (status >= 500, user="root") y con line_format se
+      elige qué mostrar de cada línea.
+  - id: metrica
+    titulo: De líneas a números
+    area: { x: 2.3, y: 54.2, ancho: 46.5, alto: 42.1 }
+    texto: >-
+      Envolviendo la consulta en count_over_time o rate (con una ventana entre corchetes) las líneas
+      se vuelven series de números, que se agrupan y comparan igual que en PromQL. Con unwrap, un
+      número de la línea (una duración, un tamaño) se usa como valor.
+  - id: regla
+    titulo: De la consulta a la alerta
+    area: { x: 51.2, y: 54.2, ancho: 46.5, alto: 42.1 }
+    texto: >-
+      Una consulta de métrica con un umbral es una regla de alerta: el ruler de Loki la evalúa cada
+      minuto y, cuando se cumple durante el for, la manda a Alertmanager, que avisa por correo o chat
+      como cualquier otra alerta.

@@ -1,0 +1,110 @@
+---
+id: n6-m5-l4
+titulo: Buscar y alertar sobre logs
+minutos: 120
+objetivos:
+  - Escribir consultas LogQL con selectores, filtros de línea, parsers (json, pattern, regexp) y filtros por etiqueta.
+  - Convertir logs en métricas (count_over_time, rate, unwrap) y en reglas de alerta del ruler de Loki que avisan por Alertmanager.
+  - Definir qué se guarda, cuánto tiempo y cuánto cuesta, y responder a lo que una alerta de logs descubre.
+glosario: [logql, ruler-loki, parser-logs]
+verificado: 2026-11
+---
+
+import lq from './logql.svg?raw'
+import lqDatos from './logql.yaml'
+import ejLogql from './ej-logql.yaml'
+import ejAlerta from './ej-alerta.yaml'
+
+Tener los logs juntos sirve si se encuentran rápido y si avisan solos cuando aparece algo que importa. Con Loki las dos cosas se hacen con **LogQL**, un lenguaje que se parece mucho a PromQL: si hiciste el módulo 6.4, la mitad ya la sabés. Esta lección es para sacarle respuestas a los logs y convertir las preguntas que se repiten en alertas.
+
+<AntesDeEmpezar>
+- PromQL (lección 6.4.3) y reglas de alerta con Alertmanager (lección 6.4.5).
+- Loki y Alloy (lección 6.5.3).
+- Expresiones regulares básicas (lección 1.7.6).
+</AntesDeEmpezar>
+
+## Cómo se arma una consulta
+
+<DiagramaInteractivo datos={lqDatos} svg={lq} alt="Arriba, cuatro pasos de izquierda a derecha. 1, selector: {job=nginx, host=web02} elige streams por etiquetas, lo único indexado, con los operadores igual, distinto y expresiones regulares como en PromQL. 2, filtros de línea: |= error, != health, |~ y !~ con expresiones regulares; buscan texto y van antes del parser para descartar barato. 3, parser: json, logfmt, pattern y regexp sacan campos de la línea y los vuelven etiquetas como status, path, ip y user. 4, filtros de etiqueta y formato: status mayor o igual a 500 y line_format para elegir qué mostrar. Abajo a la izquierda, de líneas a números: sum by host de rate de la consulta en 5 minutos; count_over_time cuenta líneas, rate da líneas por segundo, unwrap usa un número de la línea; sum by, topk y comparaciones igual que en PromQL. Abajo a la derecha, de la consulta a la alerta: una regla en /var/lib/loki/rules/fake con el formato de Prometheus, expr con umbral, for, labels y annotations, que Loki evalúa cada minuto y manda al Alertmanager del módulo 6.4." />
+
+```text
+{job="system", host="web01"} |= "Failed password"                       líneas con ese texto
+{job="system"} |= "Failed password" != "invalid user"                    y sin este otro
+{job="tienda-api"} | json | level="error" | line_format "{{.path}} {{.msg}}"
+{job="nginx"} | pattern `<ip> - - [<_>] "<method> <path> <_>" <status> <_>` | status >= 500
+sum by (ip) (count_over_time({job="system"} |= "Failed password" | regexp "from (?P<ip>\\S+) port" [5m]))
+```
+
+Tres reglas para que las consultas sean rápidas:
+
+- **El selector, lo más preciso posible.** `{host="web02", job="nginx"}` lee un stream; `{job=~".+"}` lee todos.
+- **Filtrar texto antes de parsear.** `|= "Failed"` antes de `| regexp` descarta la mayoría de las líneas sin interpretarlas.
+- **Rangos cortos.** Buscar en una hora es mucho más barato que en un mes. En Grafana el rango se elige arriba; en logcli, con `--since`.
+
+## De líneas a números
+
+Envuelta en una función con una ventana (`[5m]`), una consulta de líneas se vuelve una de **métrica**: `count_over_time` cuenta cuántas hubo, `rate` las convierte en líneas por segundo, y con `unwrap` un número de adentro de la línea (una duración, un tamaño) se usa como valor para `avg_over_time` o `quantile_over_time`. Después se agrupa y se compara como en PromQL.
+
+<ConsolaLogQL ejercicio={ejLogql} />
+
+## De la consulta a la alerta
+
+Las preguntas que se repiten ("¿alguien está probando contraseñas?", "¿la aplicación está tirando errores de base de datos?") se convierten en reglas. El **ruler** de Loki las evalúa cada minuto y manda las alertas a Alertmanager, el mismo del módulo 6.4: mismo correo, mismo chat, mismos silencios.
+
+```yaml
+# /var/lib/loki/rules/fake/ssh.yml   ("fake" es el inquilino cuando Loki no usa autenticación)
+groups:
+  - name: ssh
+    rules:
+      - alert: SSHFuerzaBruta
+        expr: |
+          sum by (host, ip) (count_over_time({job="system"} |= "Failed password" | regexp "from (?P<ip>\\S+) port" [5m])) > 20
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.ip }} probó más de 20 contraseñas en 5 minutos contra {{ $labels.host }}"
+```
+
+Lo que conviene alertar desde los logs es lo que **no** aparece en las métricas: intentos de acceso, un usuario agregado a un grupo de administradores, un error concreto de la aplicación, un mensaje del kernel sobre un disco. Lo que ya es una métrica (errores 5xx por segundo, latencia) se alerta mejor desde Prometheus, que es más barato de evaluar.
+
+<Terminal ejercicio={ejAlerta} />
+
+## Qué se guarda y cuánto cuesta
+
+Los logs crecen rápido y cada línea se paga en disco, en red y en tiempo de búsqueda:
+
+- **Filtrar en el origen.** Alloy puede descartar líneas antes de mandarlas (`loki.process` con `stage.drop`): los chequeos de salud de un balanceador que piden `/health` cada segundo no le sirven a nadie.
+- **Retención por tipo.** Seguridad y auditoría, un año o lo que pida la norma; aplicaciones, 30 días; depuración, unos días. En Loki se define por stream con `retention_stream`.
+- **Calcular antes.** Si 40 servidores generan 2 GB por día cada uno y Loki comprime 8 veces, 30 días son unos 300 GB. Con Elastic, sumá el índice, que puede ocupar tanto como los datos.
+- **Mirar el volumen.** Un servidor que de golpe manda diez veces más logs suele tener un problema (un error en bucle); vale la pena una alerta sobre `sum by (host) (bytes_rate({job=~".+"}[5m]))`.
+
+<EnSimple>
+LogQL elige streams por etiquetas, busca texto, convierte partes de la línea en etiquetas con un parser y filtra por ellas; envuelto en count_over_time o rate, da números que se agrupan y comparan como en PromQL. Con un umbral, esa consulta es una regla del ruler de Loki que avisa por Alertmanager. Desde los logs conviene alertar lo que las métricas no muestran, como intentos de acceso, y guardar cada tipo de log solo el tiempo que hace falta.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Selectores demasiado amplios">
+    `{job=~".+"} |= "error"` en un mes recorre todos los logs de todos los equipos. Primero acotar por etiquetas y por tiempo.
+  </ErrorComun>
+  <ErrorComun titulo="Buscar el número como texto">
+    `|= "500"` trae respuestas de 500 bytes y rutas con 500. Con un parser, `| status >= 500` compara el código de verdad.
+  </ErrorComun>
+  <ErrorComun titulo="Reglas que son consultas de líneas">
+    El ruler necesita una consulta de métrica (count_over_time, rate) con un umbral. Una consulta de líneas sola da error al cargar la regla.
+  </ErrorComun>
+  <ErrorComun titulo="Escapes en las expresiones regulares">
+    Entre comillas dobles, LogQL usa la barra invertida como escape: `\S` hay que escribirlo `\\S`. Con comillas invertidas se escribe tal cual: ``regexp `from (?P<ip>\S+) port` ``.
+  </ErrorComun>
+  <ErrorComun titulo="Alertar desde logs lo que ya es una métrica">
+    Contar 5xx en los logs de 40 servidores cada minuto es caro; si la aplicación o nginx publican esa métrica, la alerta va en Prometheus.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- Selector `{etiquetas}` → filtros de línea (`|=`, `!=`, `|~`, `!~`) → parser (json, logfmt, pattern, regexp) → filtros de etiqueta → line_format.
+- count_over_time, rate y unwrap convierten líneas en números; sum by, topk y comparaciones como en PromQL.
+- Reglas del ruler en /var/lib/loki/rules/fake/, con el formato de Prometheus; las manda al mismo Alertmanager.
+- Alertar desde logs lo que no es métrica: accesos, cambios de cuentas, errores puntuales.
+- Costos: filtrar en el origen, retención por tipo de log, calcular el disco y vigilar el volumen.
+</Resumen>

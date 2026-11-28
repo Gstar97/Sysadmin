@@ -588,14 +588,116 @@ function ufwMatches(target: string, port: number, proto: string, src: string): b
  * (firewalld responde "prohibido": el cliente ve "No route to host") o la descarta en silencio
  * (ufw: el cliente espera hasta "Connection timed out").
  */
+export interface RichRule {
+  family?: 'ipv4' | 'ipv6'
+  source?: { address: string; not: boolean }
+  service?: string
+  port?: { port: string; protocol: 'tcp' | 'udp' }
+  log?: { prefix?: string; level?: string }
+  action: 'accept' | 'reject' | 'drop'
+  rejectType?: string
+}
+
+/**
+ * Lee una regla rica de firewalld (rule family="ipv4" source address="X" service name="ssh"
+ * reject). Devuelve la regla y su texto normalizado, o el error de firewall-cmd.
+ */
+export function parseRichRule(text: string): { rule: RichRule; text: string } | { error: string } {
+  const toks: string[] = []
+  const re = /(\w[\w-]*)(?:="([^"]*)"|=(\S+))?/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) toks.push(m[2] !== undefined || m[3] !== undefined ? `${m[1]}=${m[2] ?? m[3]}` : m[1])
+  const bad = (why: string) => ({ error: `INVALID_RULE: ${why}` })
+  if (toks.shift() !== 'rule') return bad("'rule' expected")
+  const r: Partial<RichRule> = {}
+  const kv = (t: string | undefined, key: string) => (t?.startsWith(`${key}=`) ? t.slice(key.length + 1) : undefined)
+  while (toks.length) {
+    const t = toks.shift()!
+    const fam = kv(t, 'family')
+    if (fam !== undefined) {
+      if (fam !== 'ipv4' && fam !== 'ipv6') return bad(`invalid 'family' value '${fam}'`)
+      r.family = fam
+    } else if (t === 'source') {
+      let not = false
+      if (toks[0] === 'not') {
+        not = true
+        toks.shift()
+      }
+      const a = kv(toks.shift(), 'address')
+      if (!a || !/^[\d.]+(\/\d{1,2})?$|^[\da-f:]+(\/\d{1,3})?$/i.test(a)) return bad('invalid source address')
+      r.source = { address: a, not }
+    } else if (t === 'service') {
+      const n = kv(toks.shift(), 'name')
+      if (!n || !FW_SERVICES[n]) return { error: `INVALID_SERVICE: '${n ?? ''}' not among existing services` }
+      r.service = n
+    } else if (t === 'port') {
+      const p = kv(toks.shift(), 'port')
+      const pr = kv(toks.shift(), 'protocol')
+      if (!p || !/^\d+(-\d+)?$/.test(p)) return bad('invalid port')
+      if (pr !== 'tcp' && pr !== 'udp') return bad("'protocol' expected (tcp or udp)")
+      r.port = { port: p, protocol: pr }
+    } else if (t === 'log') {
+      r.log = {}
+      while (toks[0] && /^(prefix|level)=/.test(toks[0])) {
+        const x = toks.shift()!
+        if (x.startsWith('prefix=')) r.log.prefix = x.slice(7)
+        else r.log.level = x.slice(6)
+      }
+    } else if (t === 'accept' || t === 'drop' || t === 'reject') {
+      if (r.action) return bad('more than one action')
+      r.action = t
+      if (t === 'reject' && toks[0]?.startsWith('type=')) r.rejectType = toks.shift()!.slice(5)
+    } else return bad(`unknown element '${t}'`)
+  }
+  if (!r.action) return bad('no action given')
+  if (r.source && !r.family) return bad("'family' is required for 'source address'")
+  const rule = r as RichRule
+  const q = (v: string) => `"${v}"`
+  const parts = ['rule']
+  if (rule.family) parts.push(`family=${q(rule.family)}`)
+  if (rule.source) parts.push(`source${rule.source.not ? ' NOT' : ''} address=${q(rule.source.address)}`)
+  if (rule.service) parts.push(`service name=${q(rule.service)}`)
+  if (rule.port) parts.push(`port port=${q(rule.port.port)} protocol=${q(rule.port.protocol)}`)
+  if (rule.log) parts.push(['log', rule.log.prefix !== undefined ? `prefix=${q(rule.log.prefix)}` : '', rule.log.level ? `level=${q(rule.log.level)}` : ''].filter(Boolean).join(' '))
+  parts.push(rule.action === 'reject' && rule.rejectType ? `reject type=${q(rule.rejectType)}` : rule.action)
+  return { rule, text: parts.join(' ') }
+}
+
+function ipInCidr(ip: string, cidr: string): boolean {
+  if (!cidr.includes('/')) return ip === cidr
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return false
+  const [net, bits] = cidr.split('/')
+  const toNum = (x: string) => x.split('.').reduce((a, b) => a * 256 + Number(b), 0)
+  const block = 2 ** (32 - Number(bits))
+  return Math.floor(toNum(ip) / block) === Math.floor(toNum(net) / block)
+}
+
+function richMatches(r: RichRule, port: number, proto: 'tcp' | 'udp', src: string): boolean {
+  if (r.family === 'ipv4' && !/^\d+\.\d+\.\d+\.\d+$/.test(src)) return false
+  if (r.source) {
+    const hit = ipInCidr(src, r.source.address)
+    if (hit === r.source.not) return false
+  }
+  if (r.service && FW_SERVICES[r.service] !== `${port}/${proto}`) return false
+  if (r.port) {
+    const [a, b] = r.port.port.split('-').map(Number)
+    if (r.port.protocol !== proto || port < a || port > (b ?? a)) return false
+  }
+  return true
+}
+
 export function inbound(target: System, port: number, proto: 'tcp' | 'udp', src: string): 'ok' | 'reject' | 'drop' {
   if (target.services.get('firewalld')?.active) {
     const fw = target.firewall
+    const rich = fw.richRules.map((t) => parseRichRule(t)).filter((x): x is { rule: RichRule; text: string } => 'rule' in x).map((x) => x.rule)
+    // Como firewalld: las reglas ricas que rechazan van antes que lo permitido.
+    for (const r of rich) if (r.action !== 'accept' && richMatches(r, port, proto, src)) return r.action === 'drop' ? 'drop' : 'reject'
     const open = [...fw.services].some((s) => FW_SERVICES[s] === `${port}/${proto}`) || [...fw.ports].some((p) => {
       const m = /^(\d+)(?:-(\d+))?\/(tcp|udp)$/.exec(p)
       return !!m && m[3] === proto && port >= Number(m[1]) && port <= Number(m[2] ?? m[1])
     })
-    return open ? 'ok' : 'reject'
+    if (open || rich.some((r) => r.action === 'accept' && richMatches(r, port, proto, src))) return 'ok'
+    return 'reject'
   }
   if (target.ufw.active) {
     for (const r of target.ufw.rules) if (ufwMatches(r.target, port, proto, src)) return r.action === 'allow' ? 'ok' : 'drop'

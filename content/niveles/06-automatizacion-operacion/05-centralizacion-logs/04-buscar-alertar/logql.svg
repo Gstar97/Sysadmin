@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" font-family="system-ui, sans-serif" font-size="11">
+  <defs>
+    <marker id="an-lq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+  </defs>
+  <text x="430" y="22" text-anchor="middle" font-weight="700" font-size="12.5" fill="currentColor">Una consulta LogQL de izquierda a derecha, y de la consulta a la alerta</text>
+  <g stroke="currentColor" stroke-width="1.1">
+    <rect x="20" y="40" width="190" height="150" rx="8" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="226" y="40" width="190" height="150" rx="8" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="432" y="40" width="190" height="150" rx="8" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="638" y="40" width="202" height="150" rx="8" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="20" y="206" width="400" height="160" rx="8" fill="var(--warn-soft, #fbf0d0)"/>
+    <rect x="440" y="206" width="400" height="160" rx="8" fill="var(--ok-soft, #dcf5e4)"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.3" fill="none" marker-end="url(#an-lq)">
+    <path d="M211 115 L224 115"/>
+    <path d="M417 115 L430 115"/>
+    <path d="M623 115 L636 115"/>
+    <path d="M421 286 L438 286"/>
+  </g>
+  <g fill="currentColor">
+    <text x="32" y="62" font-weight="700">1. selector</text>
+    <text x="32" y="84" font-family="ui-monospace, Menlo, monospace" font-size="10.5">{job="nginx", host="web02"}</text>
+    <text x="32" y="108">elige streams por etiquetas</text>
+    <text x="32" y="124">(lo único indexado: rápido)</text>
+    <text x="32" y="148">= != =~ !~ como en PromQL</text>
+    <text x="32" y="172">siempre lo más preciso posible</text>
+    <text x="238" y="62" font-weight="700">2. filtros de línea</text>
+    <text x="238" y="84" font-family="ui-monospace, Menlo, monospace" font-size="10.5">|= "error"  != "health"</text>
+    <text x="238" y="100" font-family="ui-monospace, Menlo, monospace" font-size="10.5">|~ `5\d\d`  !~ "bot"</text>
+    <text x="238" y="124">buscan texto en cada línea</text>
+    <text x="238" y="148">van antes del parser:</text>
+    <text x="238" y="164">descartan barato lo que</text>
+    <text x="238" y="180">no sirve</text>
+    <text x="444" y="62" font-weight="700">3. parser</text>
+    <text x="444" y="84" font-family="ui-monospace, Menlo, monospace" font-size="10.5">| json   | logfmt</text>
+    <text x="444" y="100" font-family="ui-monospace, Menlo, monospace" font-size="10.5">| pattern | regexp</text>
+    <text x="444" y="124">sacan campos de la línea y</text>
+    <text x="444" y="140">los vuelven etiquetas</text>
+    <text x="444" y="164">(status, path, ip, user)</text>
+    <text x="650" y="62" font-weight="700">4. filtros y formato</text>
+    <text x="650" y="84" font-family="ui-monospace, Menlo, monospace" font-size="10.5">| status >= 500</text>
+    <text x="650" y="100" font-family="ui-monospace, Menlo, monospace" font-size="10.5">| line_format "{{.path}}"</text>
+    <text x="650" y="124">filtran por esas etiquetas</text>
+    <text x="650" y="140">(como número o texto) y</text>
+    <text x="650" y="156">eligen qué mostrar de</text>
+    <text x="650" y="172">cada línea</text>
+    <text x="32" y="228" font-weight="700">de líneas a números (consulta de métrica)</text>
+    <text x="32" y="252" font-family="ui-monospace, Menlo, monospace" font-size="10.5">sum by (host) (rate({job="nginx"} | ... [5m]))</text>
+    <text x="32" y="276">count_over_time: cuántas líneas en la ventana</text>
+    <text x="32" y="294">rate: líneas por segundo</text>
+    <text x="32" y="312">unwrap campo: usa un número de la línea</text>
+    <text x="32" y="330">(quantile_over_time, avg_over_time...)</text>
+    <text x="32" y="354">sum by, topk, &gt; 20: igual que en PromQL</text>
+    <text x="452" y="228" font-weight="700">de la consulta a la alerta (el ruler de Loki)</text>
+    <text x="452" y="252">regla en /var/lib/loki/rules/fake/*.yml,</text>
+    <text x="452" y="268">con el mismo formato que las de Prometheus</text>
+    <text x="452" y="292">expr: la consulta de métrica con su umbral</text>
+    <text x="452" y="310">for, labels (severity) y annotations</text>
+    <text x="452" y="334">Loki la evalúa cada minuto y manda las alertas</text>
+    <text x="452" y="352">al mismo Alertmanager del módulo 6.4</text>
+  </g>
+</svg>

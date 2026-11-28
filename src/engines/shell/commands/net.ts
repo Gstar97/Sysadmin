@@ -1,5 +1,5 @@
 import { compressIpv6, eui64, expandIpv6, ipv6Network } from '../../network/ip'
-import { FW_SERVICES, hostByIp, inbound, learnNeighbor, routeTo, sourceIp } from '../hosts'
+import { FW_SERVICES, hostByIp, inbound, learnNeighbor, parseRichRule, routeTo, sourceIp } from '../hosts'
 import type { NetIface, System } from '../system'
 import { namedListen, unboundListen } from '../dns'
 import { keaListen, dhcpConfigure } from './dnsserver'
@@ -605,7 +605,7 @@ register('ifconfig', {
 
 register('firewall-cmd', {
   usage: 'firewall-cmd [OPTIONS...]',
-  summary: '  --state  --get-default-zone  --get-active-zones  --list-all  --list-services  --list-ports\n  --add-service=SERVICE  --remove-service=SERVICE  --add-port=PORT/PROTO  --remove-port=PORT/PROTO\n  --permanent  --reload  --runtime-to-permanent  --get-services  --query-service=SERVICE',
+  summary: '  --state  --get-default-zone  --get-active-zones  --list-all  --list-services  --list-ports\n  --add-service=SERVICE  --remove-service=SERVICE  --add-port=PORT/PROTO  --remove-port=PORT/PROTO\n  --add-rich-rule=REGLA  --remove-rich-rule=REGLA  --list-rich-rules  --query-rich-rule=REGLA\n  --permanent  --reload  --runtime-to-permanent  --get-services  --query-service=SERVICE',
   run(ctx) {
     const fw = ctx.sys.firewall
     const running = ctx.sys.services.get('firewalld')?.active ?? false
@@ -625,10 +625,13 @@ register('firewall-cmd', {
     }
     const services = perm ? fw.permServices : fw.services
     const ports = perm ? fw.permPorts : fw.ports
+    const rich = perm ? fw.permRichRules : fw.richRules
     const iface = ctx.sys.interfaces[0]?.name ?? 'eth0'
     let code = 0
     for (const opt of opts) {
-      const [key, value] = opt.split('=')
+      const eq = opt.indexOf('=')
+      const key = eq < 0 ? opt : opt.slice(0, eq)
+      const value = eq < 0 ? undefined : opt.slice(eq + 1)
       switch (key) {
         case '--get-default-zone':
           ctx.out('public\n')
@@ -646,7 +649,7 @@ register('firewall-cmd', {
           ctx.out([...ports].sort().join(' ') + '\n')
           break
         case '--list-all':
-          ctx.out(`public (active)\n  target: default\n  icmp-block-inversion: no\n  interfaces: ${iface}\n  sources: \n  services: ${[...services].sort().join(' ')}\n  ports: ${[...ports].sort().join(' ')}\n  protocols: \n  forward: yes\n  masquerade: no\n  forward-ports: \n  source-ports: \n  icmp-blocks: \n  rich rules: \n`)
+          ctx.out(`public (active)\n  target: default\n  icmp-block-inversion: no\n  interfaces: ${iface}\n  sources: \n  services: ${[...services].sort().join(' ')}\n  ports: ${[...ports].sort().join(' ')}\n  protocols: \n  forward: yes\n  masquerade: no\n  forward-ports: \n  source-ports: \n  icmp-blocks: \n  rich rules: \n${rich.map((r) => `\t${r}\n`).join('')}`)
           break
         case '--add-service':
         case '--remove-service':
@@ -673,18 +676,47 @@ register('firewall-cmd', {
           else ports.delete(value)
           ctx.out('success\n')
           break
+        case '--list-rich-rules':
+          ctx.out(rich.map((r) => r + '\n').join(''))
+          break
+        case '--add-rich-rule':
+        case '--remove-rich-rule':
+        case '--query-rich-rule': {
+          const r = parseRichRule(value ?? '')
+          if ('error' in r) {
+            ctx.err(`Error: ${r.error}\n`)
+            return r.error.startsWith('INVALID_SERVICE') ? 101 : 122
+          }
+          const has = rich.includes(r.text)
+          if (key === '--query-rich-rule') {
+            ctx.out(has ? 'yes\n' : 'no\n')
+            code = has ? 0 : 1
+            break
+          }
+          if (key === '--add-rich-rule') {
+            if (has) ctx.err(`Warning: ALREADY_ENABLED: ${r.text}\n`)
+            else rich.push(r.text)
+          } else {
+            if (!has) ctx.err(`Warning: NOT_ENABLED: ${r.text}\n`)
+            else rich.splice(rich.indexOf(r.text), 1)
+          }
+          ctx.out('success\n')
+          break
+        }
         case '--query-service':
-          ctx.out(services.has(value) ? 'yes\n' : 'no\n')
-          code = services.has(value) ? 0 : 1
+          ctx.out(services.has(value ?? '') ? 'yes\n' : 'no\n')
+          code = services.has(value ?? '') ? 0 : 1
           break
         case '--reload':
           fw.services = new Set(fw.permServices)
           fw.ports = new Set(fw.permPorts)
+          fw.richRules = [...fw.permRichRules]
           ctx.out('success\n')
           break
         case '--runtime-to-permanent':
           fw.permServices = new Set(fw.services)
           fw.permPorts = new Set(fw.ports)
+          fw.permRichRules = [...fw.richRules]
           ctx.out('success\n')
           break
         default:

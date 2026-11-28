@@ -2151,7 +2151,7 @@ register('logcli', {
         const q = parseLogQL(query)
         const end = db.end
         const start = end - since
-        if (!quiet) ctx.err(`${addr}/loki/api/v1/query_range?direction=BACKWARD&end=${Math.round(end * 1e9)}&limit=${limit}&query=${encodeURIComponent(query)}&start=${Math.round(start * 1e9)}\n`)
+        if (!quiet) ctx.err(sub === 'instant-query' ? `${addr}/loki/api/v1/query?direction=BACKWARD&limit=${limit}&query=${encodeURIComponent(query)}&time=${Math.round(end * 1e9)}\n` : `${addr}/loki/api/v1/query_range?direction=BACKWARD&end=${Math.round(end * 1e9)}&limit=${limit}&query=${encodeURIComponent(query)}&start=${Math.round(start * 1e9)}\n`)
         if (q.k === 'log') {
           const r = queryLogs({ ...db, start }, q.expr, limit)
           const common = r.streams.length ? Object.fromEntries(Object.entries(r.streams[0]).filter(([k, v]) => r.streams.every((s) => s[k] === v))) : {}

@@ -1,0 +1,82 @@
+tipo: logql
+titulo: Del log a la respuesta
+descripcion: >-
+  Loki tiene el access log de nginx de web01 y web02, y los logs en JSON de la API de la tienda
+  (tienda-api) en web01. Hace unos 20 minutos web02 empezó a devolver errores y la API se puso
+  lenta.
+logs:
+  ventana: 2h
+  nginx:
+    - { host: web01, rps: 0.6 }
+    - host: web02
+      rps: 0.6
+      eventos:
+        - { desde: "-20m", errores: 0.25 }
+  app:
+    - host: web01
+      por_minuto: 40
+      eventos:
+        - { desde: "-20m", latencia_ms: 900 }
+pasos:
+  - consigna: >-
+      Mostrá solo las líneas de nginx de web02 que respondieron con un error 5xx. Usá el parser
+      pattern para sacar el código de estado y filtrar por él (no busques el texto "500").
+    verificar:
+      - { lineas_min: 20 }
+      - { contiene: { host: web02 } }
+      - { no_contiene: { host: web01 } }
+      - { lineas_no_contienen: "\" 200 " }
+      - { usa: pattern }
+    pistas:
+      - "Una línea es: IP - - [fecha] \"GET /api/carrito HTTP/1.1\" 502 160 \"-\" \"agente\" rt=0.031"
+      - "| pattern `<ip> - - [<_>] \"<method> <path> <_>\" <status> <_>` crea las etiquetas ip, method, path y status (<_> descarta)."
+      - "Después un filtro de etiqueta: | status >= 500"
+    solucion: '{job="nginx", host="web02"} | pattern `<ip> - - [<_>] "<method> <path> <_>" <status> <_>` | status >= 500'
+    explicacion: >-
+      Buscar el texto "500" también traería respuestas de 500 bytes o rutas con 500 en el nombre.
+      Con un parser, el estado pasa a ser una etiqueta con nombre y se compara como número.
+  - consigna: >-
+      Ahora como métrica: los errores 5xx por segundo de cada servidor, en los últimos 5 minutos.
+    verificar:
+      - { series: 2 }
+      - { con_etiqueta: host }
+      - { sin_etiqueta: path }
+      - { valor: { min: 0.05 }, si: { host: web02 } }
+      - { usa: rate }
+    pistas:
+      - "rate(... [5m]) convierte las líneas en una velocidad (líneas por segundo)."
+      - "sum by (host) (rate({job=\"nginx\"} | pattern ... | status >= 500 [5m]))"
+    solucion: 'sum by (host) (rate({job="nginx"} | pattern `<ip> - - [<_>] "<method> <path> <_>" <status> <_>` | status >= 500 [5m]))'
+    explicacion: >-
+      web01 tiene algún error suelto; web02, muchos más. Esta es la consulta que va en una alerta (con
+      un umbral) o en un panel de Grafana al lado de las métricas.
+  - consigna: >-
+      ¿Qué rutas de web02 fallan más? Las tres con más errores 5xx en los últimos 20 minutos.
+    verificar:
+      - { series: 3 }
+      - { con_etiqueta: path }
+      - { usa: topk }
+      - { usa: count_over_time }
+    pistas:
+      - "count_over_time(... [20m]) cuenta las líneas; sum by (path) las agrupa por ruta."
+      - "topk(3, ...) deja las tres más altas."
+    solucion: 'topk(3, sum by (path) (count_over_time({job="nginx", host="web02"} | pattern `<ip> - - [<_>] "<method> <path> <_>" <status> <_>` | status >= 500 [20m])))'
+    explicacion: >-
+      Si los errores fueran de una sola ruta, el problema estaría en esa parte de la aplicación; si
+      están repartidos en todas, es algo más general (la base, el disco, la memoria de web02).
+  - consigna: >-
+      La API escribe en JSON con el campo duration_ms. Calculá el percentil 95 de la duración de
+      sus pedidos en los últimos 5 minutos, en milisegundos.
+    verificar:
+      - { series: 1 }
+      - { usa: unwrap }
+      - { usa: quantile_over_time }
+      - { valor: { min: 500, max: 2500 } }
+    pistas:
+      - "| json convierte cada campo en una etiqueta; | unwrap duration_ms usa ese valor como número."
+      - "quantile_over_time(0.95, ... [5m]), y sum o max by () alrededor si hace falta una sola serie."
+    solucion: 'max(quantile_over_time(0.95, {job="tienda-api"} | json | unwrap duration_ms [5m]))'
+    explicacion: >-
+      Con logs en JSON (o logfmt) cualquier número de la línea se puede volver métrica sin tocar la
+      aplicación. Igual, si se va a mirar todo el tiempo, conviene que la aplicación publique esa
+      métrica para Prometheus: calcularla desde los logs cuesta mucho más.

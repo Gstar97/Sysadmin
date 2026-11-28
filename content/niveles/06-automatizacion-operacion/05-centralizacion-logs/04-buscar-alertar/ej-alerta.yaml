@@ -1,0 +1,116 @@
+tipo: terminal
+shell: bash
+titulo: Una alerta por intentos de SSH fallidos
+descripcion: >-
+  En mon01 (Rocky Linux 10) andan Loki, que recibe los logs de web01 (Rocky Linux) por Alloy,
+  Alertmanager, que manda los avisos por correo a ana@localhost, y Postfix. ana lee su correo con
+  mail. Hace unos minutos que alguien está probando contraseñas contra el SSH de web01.
+estado_inicial:
+  distro: rocky
+  hostname: mon01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+  paquetes: { instalados: [loki, logcli, alertmanager, postfix, s-nail, jq] }
+  servicios: { loki: { activo: true, habilitado: true }, alertmanager: { activo: true, habilitado: true }, postfix: { activo: true, habilitado: true } }
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.30/24, estado: UP }
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.11 web01\n192.168.10.30 mon01\n" }
+    /etc/alertmanager/alertmanager.yml:
+      contenido: |
+        global:
+          smtp_smarthost: "localhost:25"
+          smtp_from: "alertas@mon01.lab"
+          smtp_require_tls: false
+        route:
+          receiver: "correo"
+          group_by: ["alertname", "host"]
+        receivers:
+          - name: "correo"
+            email_configs:
+              - to: "ana@localhost"
+  servidores:
+    - hostname: web01
+      ip: 192.168.10.11
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  logs_historicos:
+    ventana: 2h
+    ssh:
+      - host: web01
+        distro: rocky
+        ataques:
+          - { desde: "-14m", ip: 45.155.205.11, por_minuto: 30 }
+pasos:
+  - consigna: >-
+      Con logcli, contá cuántas contraseñas fallidas hubo en los últimos 5 minutos en web01,
+      separadas por la IP de origen.
+    verificar:
+      - { comando_usado: logcli }
+      - { salida_contiene: "45.155.205.11" }
+    pistas:
+      - "Las líneas son como: Failed password for root from 45.155.205.11 port 51234 ssh2. La IP se saca con | regexp \"from (?P<ip>\\\\S+) port\"."
+      - "logcli instant-query 'sum by (ip) (count_over_time({job=\"system\", host=\"web01\"} |= \"Failed password\" | regexp \"from (?P<ip>\\\\S+) port\" [5m]))'"
+    solucion:
+      - logcli query --since=5m --limit=3 '{job="system", host="web01"} |= "Failed password"'
+      - logcli instant-query 'sum by (ip) (count_over_time({job="system", host="web01"} |= "Failed password" | regexp "from (?P<ip>\\S+) port" [5m]))'
+    explicacion: >-
+      count_over_time convierte las líneas en un número (cuántas hubo en la ventana), y el parser
+      regexp saca la IP del texto para poder agrupar. Unas 150 en 5 minutos desde una sola IP no
+      es alguien que se olvidó la contraseña: es un ataque de fuerza bruta.
+  - consigna: >-
+      Convertí esa consulta en una regla de Loki: en /var/lib/loki/rules/fake/ssh.yml, una alerta
+      SSHFuerzaBruta cuando una IP falla más de 20 veces en 5 minutos en un mismo equipo, durante 1
+      minuto, con severity warning y un resumen que diga la IP y el equipo. Comprobá que está
+      firing y que te llegó el correo.
+    verificar:
+      - { archivo: /var/lib/loki/rules/fake/ssh.yml, contenido_incluye: count_over_time }
+      - { alertmanager_alerta: SSHFuerzaBruta }
+      - { salida_contiene: "SSHFuerzaBruta" }
+    pistas:
+      - "Mismo formato que las reglas de Prometheus: groups, name, rules y cada una con alert, expr, for, labels y annotations."
+      - "expr: sum by (host, ip) (count_over_time({job=\"system\"} |= \"Failed password\" | regexp \"from (?P<ip>\\\\S+) port\" [5m])) > 20"
+      - "Para ver el estado: curl -s localhost:3100/prometheus/api/v1/alerts | jq. Para el correo, sleep 30 y mail -H."
+    solucion:
+      - |-
+        sudo tee /var/lib/loki/rules/fake/ssh.yml >/dev/null <<'EOF'
+        groups:
+          - name: ssh
+            rules:
+              - alert: SSHFuerzaBruta
+                expr: |
+                  sum by (host, ip) (count_over_time({job="system"} |= "Failed password" | regexp "from (?P<ip>\\S+) port" [5m])) > 20
+                for: 1m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: "{{ $labels.ip }} probó más de 20 contraseñas en 5 minutos contra {{ $labels.host }}"
+        EOF
+      - "curl -s localhost:3100/prometheus/api/v1/alerts | jq -r '.data.alerts[] | [.labels.alertname, .labels.ip, .state] | @tsv'"
+      - sleep 30
+      - mail -H
+    explicacion: >-
+      El ruler de Loki evalúa la regla cada minuto, igual que Prometheus, y manda las alertas al
+      Alertmanager de su configuración (ruler.alertmanager_url). El umbral importa: 20 en 5 minutos
+      deja pasar a quien se equivoca dos o tres veces y atrapa a un programa que prueba listas de
+      contraseñas.
+  - consigna: >-
+      Respondé: en web01, bloqueá esa IP con una regla rica de firewalld (permanente y en la
+      configuración activa) y comprobá que desde esa dirección ya no se puede llegar al 22.
+    verificar:
+      - { en: web01, verificar: { firewall_permite: 22/tcp, desde: 45.155.205.11, permite: false } }
+    pistas:
+      - "firewall-cmd --permanent --add-rich-rule='rule family=\"ipv4\" source address=\"45.155.205.11\" reject' y después --reload."
+      - "ssh web01 \"sudo firewall-cmd --list-rich-rules\" para ver que quedó."
+    solucion:
+      - ssh web01 "sudo firewall-cmd --permanent --add-rich-rule='rule family=\"ipv4\" source address=\"45.155.205.11\" reject' && sudo firewall-cmd --reload"
+      - ssh web01 "sudo firewall-cmd --list-rich-rules"
+    explicacion: >-
+      Bloquear a mano sirve para un ataque puntual. Para que se haga solo, fail2ban (lección 8.2)
+      lee el mismo log y bloquea por un tiempo a quien falla muchas veces. La alerta sigue siendo
+      útil: avisa que alguien lo está intentando, y si los intentos vienen de muchas IP a la vez,
+      ningún bloqueo por IP alcanza.

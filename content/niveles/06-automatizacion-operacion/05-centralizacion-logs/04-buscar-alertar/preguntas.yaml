@@ -1,0 +1,82 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: En LogQL, ¿qué hace la parte entre llaves, como {job="nginx", host="web02"}?
+  opciones:
+    - { texto: "Elige los streams por sus etiquetas", correcta: true, explicacion: "Es lo único que Loki indexa." }
+    - { texto: "Busca ese texto en las líneas", explicacion: "Eso hace |=." }
+    - { texto: "Define el rango de tiempo", explicacion: "El rango va entre corchetes o en el selector de tiempo de Grafana." }
+    - { texto: "Convierte las líneas en JSON", explicacion: "Eso no lo hace ninguna parte: | json lee JSON." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 2
+  enunciado: ¿Qué devuelve count_over_time({job="system"} |= "Failed password" [5m])?
+  opciones:
+    - { texto: "Cuántas líneas con Failed password hubo en los últimos 5 minutos, por stream", correcta: true, explicacion: "Una consulta de métrica: números en lugar de líneas." }
+    - { texto: "Las líneas de los últimos 5 minutos", explicacion: "Eso sería la consulta sin count_over_time." }
+    - { texto: "Las contraseñas que fallaron", explicacion: "No." }
+    - { texto: "Un error: falta un parser", explicacion: "No hace falta parser para contar." }
+- id: p03
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Por qué conviene | pattern ... | status >= 500 antes que |= "500" para encontrar errores de nginx?
+  opciones:
+    - { texto: "Porque compara el código de estado como número y no confunde un 500 en el tamaño o en la ruta", correcta: true, explicacion: "|= busca el texto en cualquier parte de la línea." }
+    - { texto: "Porque |= no existe en LogQL", explicacion: "Existe." }
+    - { texto: "Porque pattern es más rápido que cualquier filtro de texto", explicacion: "Es al revés: los filtros de texto son lo más barato." }
+    - { texto: "Porque nginx no escribe el código de estado", explicacion: "Lo escribe." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Dónde van las reglas de alerta de Loki cuando no usa autenticación (auth_enabled false)?
+  opciones:
+    - { texto: "En /var/lib/loki/rules/fake/, porque fake es el inquilino por defecto", correcta: true, explicacion: "Una carpeta por inquilino dentro del directorio de reglas." }
+    - { texto: "En /etc/prometheus/rules/", explicacion: "Esas las lee Prometheus." }
+    - { texto: "En /etc/alertmanager/", explicacion: "Alertmanager no evalúa reglas." }
+    - { texto: "En la configuración de Alloy", explicacion: "Alloy manda logs, no evalúa alertas." }
+- id: p05
+  tipo: interpretar_salida
+  dificultad: 3
+  enunciado: Loki no carga esta regla. ¿Por qué?
+  salida: |
+    $ sudo cat /var/lib/loki/rules/fake/app.yml
+    groups:
+      - name: app
+        rules:
+          - alert: ErroresBase
+            expr: '{job="tienda-api"} |= "database"'
+            for: 5m
+  opciones:
+    - { texto: "La expresión es una consulta de líneas: una regla necesita una de métrica con umbral, como sum(count_over_time(... [5m])) > 10", correcta: true, explicacion: "El ruler evalúa números." }
+    - { texto: "Falta el bloque labels", explicacion: "Es opcional." }
+    - { texto: "for: 5m es demasiado largo", explicacion: "No es un error." }
+    - { texto: "El archivo tiene que llamarse rules.yml", explicacion: "Cualquier nombre .yml sirve." }
+- id: p06
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué conviene alertar desde los logs (y no desde las métricas)? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "Muchos intentos de inicio de sesión fallidos desde una IP", correcta: true, explicacion: "No hay métrica para eso." }
+    - { texto: "Un usuario agregado al grupo de administradores", correcta: true, explicacion: "Es un evento puntual." }
+    - { texto: "Un mensaje del kernel con errores de lectura de un disco", correcta: true, explicacion: "Aparece en el log antes que en otro lado." }
+    - { texto: "El uso de CPU de los servidores", explicacion: "Es una métrica: Prometheus." }
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: La API escribe JSON con el campo duration_ms. ¿Qué parte de LogQL permite calcular su percentil 95?
+  opciones:
+    - { texto: "| json | unwrap duration_ms dentro de quantile_over_time", correcta: true, explicacion: "unwrap usa el campo como valor numérico." }
+    - { texto: "| line_format \"{{.duration_ms}}\"", explicacion: "Cambia lo que se muestra, no hace números." }
+    - { texto: "count_over_time", explicacion: "Cuenta líneas, no promedia valores." }
+    - { texto: "No se puede: hace falta Prometheus", explicacion: "Se puede desde los logs." }
+- id: p08
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: 40 servidores generan 2 GB de logs por día cada uno y Loki comprime unas 8 veces. ¿Cuánto disco hace falta para 30 días?
+  opciones:
+    - { texto: "Unos 300 GB", correcta: true, explicacion: "40 × 2 GB = 80 GB por día; / 8 = 10 GB; × 30 = 300 GB." }
+    - { texto: "Unos 2,4 TB", explicacion: "Eso sería sin compresión." }
+    - { texto: "Unos 80 GB", explicacion: "Es un día sin comprimir." }
+    - { texto: "Unos 10 GB", explicacion: "Es un solo día comprimido." }

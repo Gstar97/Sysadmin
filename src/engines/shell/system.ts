@@ -201,6 +201,9 @@ export interface FirewallState {
   ports: Set<string>
   permServices: Set<string>
   permPorts: Set<string>
+  /** Reglas ricas, ya normalizadas como las muestra firewall-cmd. */
+  richRules: string[]
+  permRichRules: string[]
 }
 
 export interface UfwState {
@@ -319,6 +322,8 @@ export class System {
     ports: new Set(),
     permServices: new Set(['ssh', 'dhcpv6-client', 'cockpit']),
     permPorts: new Set(),
+    richRules: [],
+    permRichRules: [],
   }
   ufw: UfwState = { active: false, rules: [] }
   pkgHistory: { id: number; cmdline: string; date: number; altered: number; action?: 'Install' | 'Removed' | 'Upgrade'; names?: string[] }[] = []
