@@ -105,6 +105,14 @@ function lex(src: string): Tok[] {
       i += m[0].length
       continue
     }
+    // Formatos: @tsv, @csv, @json, @text, @sh, @base64, @base64d, @uri, @html.
+    if (c === '@') {
+      const m = /^@[A-Za-z0-9]+/.exec(src.slice(i))
+      if (!m) throw new JqError(`syntax error, unexpected INVALID_CHARACTER (Unix shell quoting issues?)`)
+      out.push({ k: 'ident', v: m[0] })
+      i += m[0].length
+      continue
+    }
     const op = ['//', '==', '!=', '<=', '>=', '..', '|', ',', '.', '[', ']', '(', ')', '{', '}', ':', ';', '+', '-', '*', '/', '%', '<', '>', '?'].find((o) => src.startsWith(o, i))
     if (!op) throw new JqError(`syntax error, unexpected INVALID_CHARACTER (Unix shell quoting issues?)`)
     out.push({ k: 'op', v: op })
@@ -634,6 +642,39 @@ function call(n: Extract<Node, { k: 'call' }>, input: J, env: Map<string, J>): J
       return a(1).slice(0, a(0)[0] as number)
     case 'tostring':
       return [typeof input === 'string' ? input : JSON.stringify(input)]
+    case '@text':
+      return [typeof input === 'string' ? input : JSON.stringify(input)]
+    case '@json':
+      return [JSON.stringify(input)]
+    case '@tsv':
+    case '@csv': {
+      if (!Array.isArray(input)) throw new JqError(`${typeOf(input)} (${JSON.stringify(input)}) cannot be ${n.name === '@tsv' ? 'tsv' : 'csv'}-formatted, only an array can be`)
+      const cell = (v: J) => {
+        if (v !== null && typeof v === 'object') throw new JqError(`${typeOf(v)} (${JSON.stringify(v)}) is not valid in a csv row`)
+        if (n.name === '@tsv') return v === null ? '' : typeof v === 'string' ? v.replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n').replace(/\r/g, '\\r') : String(v)
+        return v === null ? '' : typeof v === 'string' ? `"${v.replace(/"/g, '""')}"` : String(v)
+      }
+      return [input.map(cell).join(n.name === '@tsv' ? '\t' : ',')]
+    }
+    case '@sh': {
+      const q = (v: J) => {
+        if (v !== null && typeof v === 'object') throw new JqError(`${typeOf(v)} (${JSON.stringify(v)}) can not be escaped for shell`)
+        return typeof v === 'string' ? `'${v.replace(/'/g, "'\\''")}'` : String(v)
+      }
+      return [Array.isArray(input) ? input.map(q).join(' ') : q(input)]
+    }
+    case '@base64': {
+      const bytes = new TextEncoder().encode(typeof input === 'string' ? input : JSON.stringify(input))
+      return [btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))]
+    }
+    case '@base64d': {
+      const bin = atob(String(input))
+      return [new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0)))]
+    }
+    case '@uri':
+      return [encodeURIComponent(typeof input === 'string' ? input : JSON.stringify(input)).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)]
+    case '@html':
+      return [(typeof input === 'string' ? input : JSON.stringify(input)).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;').replace(/"/g, '&quot;')]
     case 'tonumber':
       return [typeof input === 'number' ? input : Number(input)]
     case 'ascii_downcase':

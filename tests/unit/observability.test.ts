@@ -235,5 +235,10 @@ describe('jq', () => {
     expect((await run(`jq '.data.result | map(.value[1] | tonumber) | add' /tmp/r.json`)).out).toBe('2.5\n')
     expect((await run(`jq '.data.result[0] | {i: .metric.instance}' /tmp/r.json`)).out).toBe('{\n  "i": "web01"\n}\n')
     expect((await run(`jq '.data.nada[]' /tmp/r.json`)).out).toContain('Cannot iterate over null (null)')
+    // Formatos.
+    expect((await run(`jq -r '.data.result[] | [.metric.instance, .value[1]] | @tsv' /tmp/r.json`)).out).toBe('web01\t0.5\nweb02\t2\n')
+    expect((await run(`jq -r '[.data.result[].metric.instance] | @csv' /tmp/r.json`)).out).toBe('"web01","web02"\n')
+    expect((await run(`jq -r '.data.result[0].metric | @json' /tmp/r.json`)).out).toBe('{"instance":"web01"}\n')
+    expect((await run(`jq -r '.data | @tsv' /tmp/r.json`)).out).toContain('cannot be tsv-formatted, only an array can be')
   })
 })

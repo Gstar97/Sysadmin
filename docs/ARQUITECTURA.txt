@@ -146,7 +146,9 @@ que escribir lecciones sea natural.
   │   │   └── pages/gallery/           galería de interactivos con ejercicios de ejemplo
   │   ├── ui/                          piezas visuales reutilizables
   │   ├── interactive/                 componentes interactivos (interfaz)
-  │   ├── engines/                     lógica pura, sin React (ver sección 6)
+  │   ├── engines/                     lógica pura, sin React (ver sección 6); entre otros,
+  │   │                                metrics/ (series y PromQL), logs/ (LogQL) y
+  │   │                                query/ (verificaciones de las consolas de consultas)
   │   ├── content/                     carga de contenido y esquemas Zod
   │   ├── progress/                    repositorio de progreso, IndexedDB, reglas de avance
   │   └── search/                      búsqueda
@@ -958,9 +960,48 @@ terminal y un ping en el diagrama dan exactamente el mismo resultado.
       ansible-lint 6.17 con sus perfiles. Los equipos Windows (winrm, psrp) responden
       UNREACHABLE: se practican con EditorConfig (los módulos win_ están en el
       validador) y en las VMs del laboratorio.
+    · Monitoreo y logs (src/engines/shell/observability.ts, monpkgs.ts y alloyconf.ts,
+      Etapa 9c): node_exporter con las métricas reales del equipo (CPU, memoria, disco,
+      red, unidades de systemd); Prometheus que lee prometheus.yml y sus reglas al
+      arrancar (promtool check config y check rules, con los errores del real), consulta
+      de verdad a sus objetivos por la red del laboratorio (firewall incluido: "no route to
+      host", "connection refused"), guarda la historia con el motor de métricas y responde
+      la API HTTP (/api/v1/query, query_range, targets, rules, alerts); reglas de alerta
+      con for, que avanza con sleep; Alertmanager con rutas, agrupamiento, silencios
+      (amtool) y avisos por correo al Postfix del laboratorio o por webhook; Grafana con
+      orígenes de datos provisionados y su prueba de conexión; Loki que recibe lo que
+      mandan los agentes Alloy (archivos y journal, con permisos reales: /var/log/secure
+      es solo de root) y la historia del ejercicio (logs_historicos), con logcli, el ruler
+      (reglas de alerta en LogQL que llegan a Alertmanager) y la API; Alloy con su lenguaje
+      (alloy validate y fmt, componentes, referencias y relabel); y el agente 2 de Zabbix
+      con zabbix_get y la lista Server=. Los paquetes de Grafana y Zabbix necesitan su
+      repositorio agregado, como en un servidor real.
+    · rsyslog (src/engines/config/rsyslog.ts y src/engines/shell/rsyslog.ts, Etapa 9c):
+      lee RainerScript y la sintaxis clásica (selectores, @ y @@, filtros por propiedad,
+      if, rulesets, plantillas, include), valida con los mensajes de "rsyslogd -N1" y
+      evalúa las reglas de cada mensaje. logger y sshd pasan por rsyslog cuando está
+      andando: escribe los archivos de los selectores con la plantilla de fábrica de cada
+      distribución, reenvía por TCP o UDP a otros equipos (que reciben con imtcp o imudp,
+      su ruleset y plantillas por equipo), respeta el firewall, la cola (queue.type) que
+      guarda mientras el central no responde y SELinux para puertos que no son de syslog,
+      y usa la hora del reloj de cada equipo (con su desfase). Rocky trae rsyslog
+      instalado, como el real.
+    · firewalld: reglas ricas (--add-rich-rule, --remove-rich-rule, --list-rich-rules,
+      --query-rich-rule, también desde el módulo de Ansible), normalizadas como en
+      firewall-cmd y con su prioridad: los rechazos antes que los servicios y puertos
+      abiertos.
+    · jq (commands/jq.ts): el subconjunto más usado (rutas, [], select, map, keys, length,
+      cadenas con interpolación, @tsv y @csv, -r, -c, -e y -n). curl suma -G y
+      --data-urlencode.
+    · Paquetes que se instalan con dnf o apt durante el ejercicio dejan sus programas
+      donde los buscan sus servicios, y dnf remove o apt remove se los llevan.
     · Otros cambios: ssh ejecuta el comando remoto con el entorno del otro equipo (no con
       las variables exportadas del local) y actualiza su estado antes de cada comando; y
       las unidades propias de systemd aceptan binarios ELF.
+    · Verificaciones nuevas de la Etapa 9c: prometheus_objetivo, prometheus_alerta,
+      alertmanager_alerta (silenciada), loki_lineas y grafana_datasource; pve_respaldo
+      acepta un rango (cantidad_min y cantidad_max) para lo que depende de la fecha, como
+      la retención por semanas y meses.
     · Verificaciones nuevas: pve_cluster, pve_ha, pve_mantenimiento, pve_encendido, nodo
       en pve_vm y pve_ct, zpool, dataset, replica_pve, iscsi_destino, iscsi_sesion, ceph,
       restic_repo y rest_server (bash); cluster_win, rol_cluster, nodo_cluster e
@@ -1039,8 +1080,10 @@ terminal y un ping en el diagrama dan exactamente el mismo resultado.
     cadenas base con hook y policy, NAT fuera de su cadena, policy drop sin respuestas)
     y WireGuard (secciones, claves en base64, la clave propia en un peer, AllowedIPs
     que se pisan).
-  - Se suman con el nivel que los usa: manifiestos de Kubernetes, inventarios de Ansible,
-    smb.conf, cloud-init y HCL.
+    Etapa 9c: rsyslog (como "rsyslogd -N1": módulos que no existen o cargados dos veces,
+    parámetros mal escritos, entradas de un módulo sin cargar, propiedades que no
+    existen en los if, plantillas que faltan, directivas clásicas sin su módulo).
+  - Se suman con el nivel que los usa: manifiestos de Kubernetes, cloud-init y HCL.
   - Cada ejercicio agrega sus propias reglas (por ejemplo, "debe escuchar en 443 con
     TLS").
 
@@ -1108,8 +1151,22 @@ terminal y un ping en el diagrama dan exactamente el mismo resultado.
     de Jinja2 con sus variables editables y el archivo que genera, sobre
     src/engines/ansible/jinja.ts) y el lenguaje inventario de EditorConfig (INI o YAML,
     con los grupos, los hijos y las variables disponibles para las reglas yaml_ruta).
-  - Pendientes, con el nivel que los usa: consola de SQL (sql.js); consolas
-    simplificadas de PromQL, LogQL y KQL sobre datos de ejemplo; calculadoras de disponibilidad, cron y costos.
+  - Hechos en la Etapa 9c (Nivel 6): consolas de PromQL y LogQL (ConsolaPromQL y
+    ConsolaLogQL, sobre src/interactive/query): un editor de consultas con resultado en
+    tabla, en líneas o en gráfico (LineChart, que se adapta al ancho real), sobre datos
+    de ejemplo que arma cada ejercicio (metricas: nodos, servicios HTTP y series a medida
+    con eventos; logs: SSH con ataques, nginx, una aplicación en JSON y streams a medida).
+    src/engines/metrics tiene la base de series (tsdb.ts) y un motor de PromQL propio
+    (selectores, rangos, rate, increase, *_over_time, predict_linear,
+    histogram_quantile, absent, agregaciones con by y without, operaciones entre series
+    con on, ignoring y group_left, comparaciones con bool); src/engines/logs, la base de
+    logs y LogQL (filtros de línea, json, logfmt, pattern, regexp, filtros de etiqueta,
+    line_format, unwrap y las funciones de métrica). Los pasos se verifican con
+    src/engines/query/checks.ts (series, etiquetas, valores, líneas y qué usa la
+    consulta) y se muestran con StepsPanel, compartido con otros interactivos. Los mismos
+    motores responden en la terminal (Prometheus y Loki del laboratorio).
+  - Pendientes, con el nivel que los usa: consola de SQL (sql.js); consola de KQL;
+    calculadoras de disponibilidad, cron y costos.
   - Los componentes pesados se cargan solo cuando una lección los usa.
 
 
