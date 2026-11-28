@@ -1,0 +1,140 @@
+tipo: terminal
+shell: bash
+titulo: Un servidor central de logs con rsyslog
+descripcion: >-
+  logs01 (192.168.10.40, Rocky Linux 10) va a recibir los logs de web01 (192.168.10.11, Ubuntu) y
+  db01 (192.168.10.21, Rocky Linux). Los tres tienen rsyslog andando con su configuración de
+  fábrica. Entrás a web01 y db01 por SSH con clave, con sudo.
+estado_inicial:
+  distro: rocky
+  hostname: logs01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.40/24, estado: UP }
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.11 web01\n192.168.10.21 db01\n192.168.10.40 logs01\n" }
+  servidores:
+    - hostname: web01
+      ip: 192.168.10.11
+      distro: ubuntu
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.40 logs01\n" }
+    - hostname: db01
+      ip: 192.168.10.21
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.40 logs01\n" }
+pasos:
+  - consigna: >-
+      Prepará logs01 para recibir: en /etc/rsyslog.d/10-remotos.conf cargá imtcp, escuchá en el 514
+      con un ruleset propio llamado remotos, y guardá cada mensaje en
+      /var/log/remote/EQUIPO/PROGRAMA.log (con una plantilla). Revisá la configuración con
+      rsyslogd -N1, reiniciá rsyslog y abrí el 514/tcp en firewalld de forma permanente.
+    verificar:
+      - { archivo: /etc/rsyslog.d/10-remotos.conf, contenido_incluye: imtcp }
+      - { comando_usado: "rsyslogd -N1" }
+      - { firewall_permite: 514/tcp }
+    pistas:
+      - "module(load=\"imtcp\") y después input(type=\"imtcp\" port=\"514\" ruleset=\"remotos\")."
+      - "template(name=\"PorEquipo\" type=\"string\" string=\"/var/log/remote/%HOSTNAME%/%PROGRAMNAME%.log\") y, en ruleset(name=\"remotos\") { ... }, action(type=\"omfile\" dynaFile=\"PorEquipo\")."
+      - "sudo ss -tlnp | grep 514 confirma que rsyslogd escucha."
+    solucion:
+      - |-
+        sudo tee /etc/rsyslog.d/10-remotos.conf >/dev/null <<'EOF'
+        module(load="imtcp")
+        input(type="imtcp" port="514" ruleset="remotos")
+
+        template(name="PorEquipo" type="string"
+                 string="/var/log/remote/%HOSTNAME%/%PROGRAMNAME%.log")
+
+        ruleset(name="remotos") {
+          action(type="omfile" dynaFile="PorEquipo")
+        }
+        EOF
+      - rsyslogd -N1
+      - sudo systemctl restart rsyslog
+      - sudo firewall-cmd --permanent --add-port=514/tcp && sudo firewall-cmd --reload
+      - sudo ss -tlnp | grep 514
+    explicacion: >-
+      El ruleset separa lo que llega por la red de lo local: sin él, los mensajes de web01 y db01
+      se mezclarían en /var/log/messages de logs01. %HOSTNAME% y %PROGRAMNAME% salen de cada
+      mensaje, así que cada equipo y cada programa quedan en su archivo. El 514 por TCP es el
+      puerto habitual; SELinux ya lo permite para rsyslog.
+  - consigna: >-
+      En web01, mandá todo a logs01 por TCP con una cola en disco (queue.type LinkedList, un
+      queue.filename y action.resumeRetryCount -1) en /etc/rsyslog.d/90-central.conf. Reiniciá
+      rsyslog y mandá una línea de prueba con logger -t prueba.
+    verificar:
+      - { en: web01, verificar: { archivo: /etc/rsyslog.d/90-central.conf, contenido_incluye: omfwd } }
+      - { en: web01, verificar: { archivo: /etc/rsyslog.d/90-central.conf, contenido_incluye: LinkedList } }
+      - { archivo: /var/log/remote/web01/prueba.log, existe: true }
+    pistas:
+      - "*.* action(type=\"omfwd\" target=\"logs01\" port=\"514\" protocol=\"tcp\" queue.type=\"LinkedList\" queue.filename=\"central\" action.resumeRetryCount=\"-1\")"
+      - "Para escribir el archivo en web01: ssh web01 \"sudo tee /etc/rsyslog.d/90-central.conf\" y el contenido por la entrada estándar."
+    solucion:
+      - |-
+        ssh web01 "sudo tee /etc/rsyslog.d/90-central.conf >/dev/null" <<'EOF'
+        *.* action(type="omfwd" target="logs01" port="514" protocol="tcp"
+                   queue.type="LinkedList" queue.filename="central"
+                   queue.saveOnShutdown="on" action.resumeRetryCount="-1")
+        EOF
+      - ssh web01 "rsyslogd -N1 && sudo systemctl restart rsyslog"
+      - ssh web01 "logger -t prueba hola desde web01"
+      - sudo cat /var/log/remote/web01/prueba.log
+    explicacion: >-
+      Con la cola, si logs01 no responde los mensajes esperan (en memoria y, si se llena o se apaga
+      el equipo, en disco) y se mandan cuando vuelve; resumeRetryCount -1 es reintentar para
+      siempre. Sin cola, por TCP se pierden con un aviso en el journal; por UDP (@ en lugar de @@
+      en la sintaxis clásica), sin ningún aviso.
+  - consigna: >-
+      Hacé lo mismo en db01 y comprobá que llegan sus intentos de SSH fallidos: desde logs01,
+      intentá entrar a db01 con un usuario que no existe (por ejemplo, ssh nadie@db01) y buscá el
+      intento en logs01.
+    verificar:
+      - { en: db01, verificar: { archivo: /etc/rsyslog.d/90-central.conf, contenido_incluye: omfwd } }
+      - { archivo: /var/log/remote/db01/sshd.log, contenido_incluye: nadie }
+    pistas:
+      - "El mismo archivo 90-central.conf que en web01, y reiniciar rsyslog en db01."
+      - "sudo grep nadie /var/log/remote/db01/sshd.log"
+    solucion:
+      - |-
+        ssh db01 "sudo tee /etc/rsyslog.d/90-central.conf >/dev/null" <<'EOF'
+        *.* action(type="omfwd" target="logs01" port="514" protocol="tcp"
+                   queue.type="LinkedList" queue.filename="central"
+                   queue.saveOnShutdown="on" action.resumeRetryCount="-1")
+        EOF
+      - ssh db01 "rsyslogd -N1 && sudo systemctl restart rsyslog"
+      - ssh -o BatchMode=yes nadie@db01 true
+      - sudo grep nadie /var/log/remote/db01/sshd.log
+    explicacion: >-
+      En db01 el intento queda en /var/log/secure, pero también en logs01, donde quien entró a db01
+      no lo puede borrar. Este archivo es el que la plataforma de logs va a vigilar en la lección
+      6.5.4 para alertar por intentos fallidos.
+  - consigna: >-
+      Probá la cola: pará rsyslog en logs01, mandá una línea desde web01 ("mientras logs01 estaba
+      caído"), volvé a arrancar rsyslog en logs01, mandá otra y comprobá que llegaron las dos.
+    verificar:
+      - { archivo: /var/log/remote/web01/prueba.log, contenido_incluye: "mientras logs01 estaba caído" }
+      - { servicio: rsyslog, activo: true }
+    pistas:
+      - "sudo systemctl stop rsyslog, después ssh web01 \"logger -t prueba ...\", y sudo systemctl start rsyslog."
+      - "Los mensajes encolados salen cuando rsyslog de web01 vuelve a intentar: en el laboratorio, con el próximo mensaje."
+    solucion:
+      - sudo systemctl stop rsyslog
+      - ssh web01 "logger -t prueba mientras logs01 estaba caído"
+      - ssh web01 "sudo journalctl -u rsyslog --no-pager | tail -3"
+      - sudo systemctl start rsyslog
+      - ssh web01 "logger -t prueba logs01 volvió"
+      - sudo cat /var/log/remote/web01/prueba.log
+    explicacion: >-
+      El journal de web01 mostró "Connection refused" y la acción suspendida; al volver logs01, se
+      reanudó y mandó lo que tenía en la cola, en orden. Sin la cola, la línea del medio se habría
+      perdido: justo las de un incidente, que es cuando más importan.

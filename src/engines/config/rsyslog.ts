@@ -388,21 +388,19 @@ class Parser {
     // Selector clásico: facilidad.prioridad
     const head = /^[\w*,]+\.[!=]*[\w*]+(?:;[\s\\]*[\w*,]+\.[!=]*[\w*]+)*(?=[\s;])/i.exec(s.slice(this.pos, this.pos + 400))
     if (head) {
-      const text = this.restOfLine()
-      const m = /^(\S+(?:;\s*\S+)*?)\s+(.+)$/.exec(text.replace(/;\s+/g, ';'))
-      if (!m) {
-        err(this.cfg, this.file, line, `selector without action: '${text}'`, 2207, true)
+      this.pos += head[0].length
+      const sels = this.selectors(head[0].replace(/[\s\\]+/g, ''), line)
+      this.skip(false)
+      const body: Stmt[] = []
+      const rest = this.s.slice(this.pos, this.pos + 20)
+      if (this.pos >= this.s.length || this.s[this.pos] === '\n' || this.s[this.pos] === '#') {
+        err(this.cfg, this.file, line, 'selector without action', 2207, true)
         return
       }
-      const sels = this.selectors(m[1], line)
-      const body: Stmt[] = []
-      if (/^action\s*\(/.test(m[2]) || /^stop$/.test(m[2])) {
-        // "*.* action(...)": volvemos a leer la acción como RainerScript.
-        const sub = new Parser(m[2], this.file, this.cfg, this.include, this.depth)
-        sub.lineOffset = line - 1
-        sub.statementInto(body)
-      } else {
-        const a = this.legacyAction(m[2], line)
+      // "*.* action(...)" puede ocupar varias líneas: se lee como RainerScript.
+      if (/^(action\s*\(|stop\b|call\b)/i.test(rest)) this.actionStatement(body, line)
+      else {
+        const a = this.legacyAction(this.restOfLine(), line)
         if (a) body.push(a)
       }
       out.push({ k: 'sel', sels, body, line })
@@ -489,14 +487,6 @@ class Parser {
         this.syntax(w, line)
         this.restOfLine()
     }
-  }
-
-  lineOffset = 0
-
-  /** Para releer una acción dentro de una línea clásica. */
-  statementInto(out: Stmt[]) {
-    this.skip()
-    this.actionStatement(out, this.lineOffset + 1)
   }
 
   private actionStatement(out: Stmt[], line: number) {

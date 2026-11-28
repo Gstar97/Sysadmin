@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 390" font-family="system-ui, sans-serif" font-size="12">
+  <defs>
+    <marker id="an-ev" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+  </defs>
+  <text x="430" y="22" text-anchor="middle" font-weight="700" font-size="12.5" fill="currentColor">Cómo viajan los logs: rsyslog en Linux, Windows Event Forwarding en Windows</text>
+  <g stroke="currentColor" stroke-width="1.1">
+    <rect x="20" y="40" width="250" height="190" rx="8" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="310" y="40" width="200" height="190" rx="8" fill="var(--warn-soft, #fbf0d0)"/>
+    <rect x="550" y="40" width="290" height="190" rx="8" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="20" y="250" width="820" height="128" rx="8" fill="var(--surface-2, #f1f3f6)"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.3" fill="none" marker-end="url(#an-ev)">
+    <path d="M272 135 L308 135"/>
+    <path d="M512 135 L548 135"/>
+    <path d="M300 318 L348 318"/>
+    <path d="M556 318 L604 318"/>
+  </g>
+  <g fill="currentColor">
+    <text x="34" y="62" font-weight="700">en cada servidor Linux</text>
+    <g font-size="11">
+      <text x="34" y="86">journald recibe todo (servicios, kernel)</text>
+      <text x="34" y="104">rsyslog lo lee con imjournal (Rocky)</text>
+      <text x="34" y="122">o por el socket imuxsock (Ubuntu)</text>
+      <text x="34" y="146">regla: qué se manda (*.* o auth,authpriv.*)</text>
+      <text x="34" y="164">acción omfwd: a dónde y cómo</text>
+      <text x="34" y="188">cola LinkedList + queue.filename:</text>
+      <text x="34" y="206">si el central no está, espera en disco</text>
+    </g>
+    <text x="324" y="62" font-weight="700">el viaje</text>
+    <g font-size="11">
+      <text x="324" y="86">TCP 514: confirma la entrega</text>
+      <text x="324" y="104">(@@ en la sintaxis clásica)</text>
+      <text x="324" y="128">UDP 514: se manda y listo;</text>
+      <text x="324" y="146">si no llega, nadie se entera (@)</text>
+      <text x="324" y="170">TLS 6514: cifrado y con</text>
+      <text x="324" y="188">certificados (lección 4.2)</text>
+      <text x="324" y="212">firewall del central abierto</text>
+    </g>
+    <text x="564" y="62" font-weight="700">el servidor central (logs01)</text>
+    <g font-size="11">
+      <text x="564" y="86">module(load="imtcp")</text>
+      <text x="564" y="104">input(type="imtcp" port="514" ruleset="remotos")</text>
+      <text x="564" y="128">ruleset remotos: lo de afuera aparte</text>
+      <text x="564" y="146">de lo local</text>
+      <text x="564" y="170">plantilla: /var/log/remote/%HOSTNAME%/</text>
+      <text x="564" y="188">%PROGRAMNAME%.log, un archivo por equipo</text>
+      <text x="564" y="212">rsyslogd -N1 revisa antes de reiniciar</text>
+    </g>
+    <text x="34" y="272" font-weight="700">Windows Event Forwarding (WEF): los equipos le mandan sus eventos a un recolector, sin instalar nada</text>
+    <g font-size="11">
+      <text x="34" y="298" font-weight="700">equipos de origen</text>
+      <text x="34" y="316">una GPO les dice cuál es el</text>
+      <text x="34" y="332">recolector (Subscription Manager)</text>
+      <text x="34" y="348">y le da permiso de lectura a Network</text>
+      <text x="34" y="364">Service sobre el registro Security</text>
+      <text x="360" y="298" font-weight="700">WinRM (HTTP 5985, Kerberos)</text>
+      <text x="360" y="316">los equipos traen la suscripción</text>
+      <text x="360" y="332">y mandan solo los eventos que pide</text>
+      <text x="360" y="348">(por ejemplo 4624, 4625, 4720, 4726)</text>
+      <text x="616" y="298" font-weight="700">recolector (wecutil)</text>
+      <text x="616" y="316">la suscripción dice qué eventos y de</text>
+      <text x="616" y="332">qué equipos; llegan a "Forwarded</text>
+      <text x="616" y="348">Events", y de ahí a la plataforma</text>
+      <text x="616" y="364">de logs con un agente (Alloy)</text>
+    </g>
+  </g>
+</svg>

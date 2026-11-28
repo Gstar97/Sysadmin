@@ -1,0 +1,79 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: En la sintaxis clásica de rsyslog, ¿qué diferencia hay entre *.* @logs01 y *.* @@logs01?
+  opciones:
+    - { texto: "Una arroba manda por UDP y dos por TCP", correcta: true, explicacion: "Por TCP el que manda sabe si llegó." }
+    - { texto: "Dos arrobas manda dos copias", explicacion: "No." }
+    - { texto: "Una arroba es local y dos es remoto", explicacion: "Las dos mandan a logs01." }
+    - { texto: "Dos arrobas cifra con TLS", explicacion: "TLS se configura aparte, con certificados." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 2
+  enunciado: El servidor central se reinicia durante dos minutos. ¿Qué evita que web01 pierda los mensajes de ese rato?
+  opciones:
+    - { texto: "Una cola en la acción omfwd (queue.type LinkedList) con reintentos", correcta: true, explicacion: "Los mensajes esperan y salen cuando vuelve." }
+    - { texto: "Mandar por UDP", explicacion: "Por UDP se pierden sin aviso." }
+    - { texto: "logrotate", explicacion: "No tiene que ver." }
+    - { texto: "Storage=persistent en journald", explicacion: "Guarda el journal local, pero no reenvía lo que se perdió." }
+- id: p03
+  tipo: completar_comando
+  dificultad: 1
+  enunciado: Revisá toda la configuración de rsyslog antes de reiniciarlo.
+  prompt: "[ana@logs01 ~]$"
+  aceptadas:
+    - "rsyslogd -N1"
+    - "sudo rsyslogd -N1"
+    - "rsyslogd -N 1"
+  explicacion: Lee rsyslog.conf y todos los archivos de rsyslog.d, y dice en qué archivo y línea hay un error.
+- id: p04
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: En web01 no llegan los logs a logs01. ¿Qué pasa?
+  salida: |
+    $ sudo journalctl -u rsyslog --no-pager | tail -2
+    nov 28 16:12:03 web01 rsyslogd[1163]: cannot connect to 192.168.10.40:514: No route to host [v8.2412.0 try https://www.rsyslog.com/e/2027 ]
+    nov 28 16:12:03 web01 rsyslogd[1163]: action 'action-1-builtin:omfwd' suspended (module 'builtin:omfwd'), retry 0. There should be messages before this one giving the reason for suspension. [v8.2412.0 try https://www.rsyslog.com/e/2007 ]
+  opciones:
+    - { texto: "firewalld de logs01 rechaza el 514/tcp: hay que abrirlo", correcta: true, explicacion: "No route to host es un rechazo del firewall (firewalld responde así)." }
+    - { texto: "rsyslog de logs01 no está escuchando", explicacion: "Sería Connection refused." }
+    - { texto: "web01 no resuelve el nombre logs01", explicacion: "Ya tiene la IP: el nombre se resolvió." }
+    - { texto: "La configuración de web01 tiene un error de sintaxis", explicacion: "La acción existe y está intentando conectar." }
+- id: p05
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Para qué sirve el ruleset propio en la entrada imtcp del servidor central?
+  opciones:
+    - { texto: "Para que los mensajes que llegan por la red no se mezclen con los logs locales del central", correcta: true, explicacion: "Sin él, terminan en /var/log/messages del central." }
+    - { texto: "Para cifrar la conexión", explicacion: "Eso es TLS." }
+    - { texto: "Para que rsyslog acepte TCP", explicacion: "Eso lo hace imtcp." }
+    - { texto: "Para limitar quién puede mandar", explicacion: "Eso se hace con el firewall (o con TLS y certificados)." }
+- id: p06
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Qué hace la plantilla string="/var/log/remote/%HOSTNAME%/%PROGRAMNAME%.log" usada como dynaFile?
+  opciones:
+    - { texto: "Guarda cada mensaje en un archivo según el equipo y el programa que lo generó", correcta: true, explicacion: "Por ejemplo /var/log/remote/db01/sshd.log." }
+    - { texto: "Manda los mensajes al equipo que dice HOSTNAME", explicacion: "omfile escribe archivos." }
+    - { texto: "Guarda todo en un solo archivo llamado %HOSTNAME%", explicacion: "Las variables se reemplazan en cada mensaje." }
+    - { texto: "Filtra los mensajes por programa", explicacion: "No filtra: elige el archivo." }
+- id: p07
+  tipo: respuesta_multiple
+  dificultad: 3
+  enunciado: Configurás Windows Event Forwarding iniciado por los equipos de origen. ¿Qué hace falta? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "wecutil qc en el recolector", correcta: true, explicacion: "Configura el servicio recolector." }
+    - { texto: "Una suscripción con los equipos y los eventos a recibir", correcta: true, explicacion: "Sin ella, no hay nada que mandar." }
+    - { texto: "Una GPO con el recolector (Configure target Subscription Manager)", correcta: true, explicacion: "Así los equipos saben a quién mandarle." }
+    - { texto: "Instalar un agente syslog en cada servidor Windows", explicacion: "WEF viene con Windows, sin agentes." }
+- id: p08
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Los servidores aparecen activos en la suscripción de WEF, pero no llega ningún evento del registro Security. ¿Qué falta?
+  opciones:
+    - { texto: "Darle a NETWORK SERVICE permiso de lectura sobre Security (grupo Event Log Readers)", correcta: true, explicacion: "Es el paso que más se olvida." }
+    - { texto: "Abrir el 514/udp", explicacion: "WEF va por WinRM (5985)." }
+    - { texto: "Reiniciar el recolector", explicacion: "No cambia el permiso." }
+    - { texto: "Instalar rsyslog en Windows", explicacion: "No." }

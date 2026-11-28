@@ -1,0 +1,29 @@
+tipo: configuracion
+titulo: Mandar los inicios de sesión al equipo de seguridad
+consigna: >-
+  Seguridad tiene su propio servidor de logs, siem01, que recibe por TCP en el 514. Un compañero
+  escribió esta configuración para mandarle solo los mensajes de autenticación (auth y authpriv),
+  pero rsyslogd -N1 da errores y además usa UDP. Corregila: que no tenga errores, que mande solo
+  auth y authpriv a siem01 por TCP con una cola que reintente siempre, y que no mande nada por
+  UDP. El editor marca los problemas como lo haría rsyslogd -N1.
+lenguaje: rsyslog
+nombre_archivo: /etc/rsyslog.d/80-seguridad.conf
+archivo_inicial: |
+  # Inicios de sesión al servidor de seguridad
+  $ModLoad omfwd
+  auth,authpriv.* @siem01:514
+  authpriv.* action(type="omfwd" target="siem01" prot="tcp" port="514"
+                    queue.type="LinkedList" queue.filename="seguridad")
+reglas:
+  - { tipo: sin_errores, mensaje: "rsyslogd -N1 no encuentra errores" }
+  - { tipo: contiene, regex: "^auth,authpriv\\.\\*\\s+action\\(", mensaje: "La regla elige auth y authpriv (auth,authpriv.*) y usa action()" }
+  - { tipo: contiene, regex: "target=\"siem01\"", mensaje: "Manda a siem01" }
+  - { tipo: contiene, regex: "protocol=\"tcp\"", mensaje: "Usa TCP (protocol=\"tcp\")" }
+  - { tipo: contiene, regex: "queue\\.type=\"LinkedList\"", mensaje: "Tiene una cola (queue.type=\"LinkedList\")" }
+  - { tipo: contiene, regex: "action\\.resumeRetryCount=\"-1\"", mensaje: "Reintenta para siempre (action.resumeRetryCount=\"-1\")" }
+  - { tipo: no_contiene, regex: "(^|\\s)@[^@]", mensaje: "No queda ninguna regla por UDP (una sola @)" }
+solucion: |
+  # Inicios de sesión al servidor de seguridad, por TCP y con cola
+  auth,authpriv.* action(type="omfwd" target="siem01" port="514" protocol="tcp"
+                         queue.type="LinkedList" queue.filename="seguridad"
+                         queue.saveOnShutdown="on" action.resumeRetryCount="-1")

@@ -52,6 +52,13 @@ if $programname == 'app' and $msg contains 'ERROR' then {
     ])
   })
 
+  it('un action() de varias líneas después de un selector', () => {
+    const cfg = parseRsyslog('authpriv.*;auth.* action(type="omfwd" target="logs01" port="514" protocol="tcp"\n           queue.type="LinkedList" queue.filename="central"\n           action.resumeRetryCount="-1")\n*.info /var/log/messages\n')
+    expect(cfg.errors).toEqual([])
+    expect(evaluateRsyslog(cfg, msg({ facility: 'authpriv', severity: 'info' }))).toMatchObject([{ kind: 'fwd', target: 'logs01', protocol: 'tcp', queued: true }, { kind: 'file', path: '/var/log/messages' }])
+    expect(evaluateRsyslog(cfg, msg())).toMatchObject([{ kind: 'file', path: '/var/log/messages' }])
+  })
+
   it('errores con los mensajes de rsyslogd', () => {
     const errs = (t: string) => parseRsyslog(t).errors.map((e) => e.message)
     expect(errs('input(type="imtcp" port="514")\n')).toEqual(["input module name 'imtcp' is unknown"])

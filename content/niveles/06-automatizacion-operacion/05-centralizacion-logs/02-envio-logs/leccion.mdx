@@ -1,0 +1,139 @@
+---
+id: n6-m5-l2
+titulo: Envío de logs
+minutos: 150
+objetivos:
+  - Configurar rsyslog para mandar los logs a un servidor central por TCP, con cola para no perder mensajes, y el servidor para recibirlos y separarlos por equipo.
+  - Elegir entre UDP, TCP y TLS, y entender el lugar de journald en el camino.
+  - Centralizar los eventos de Windows con Windows Event Forwarding.
+glosario: [rsyslog, accion-omfwd, syslog-tls, windows-event-forwarding]
+verificado: 2026-11
+---
+
+import env from './envio.svg?raw'
+import envDatos from './envio.yaml'
+import ejReenvio from './ej-reenvio.yaml'
+import ejConfig from './ej-config.yaml'
+import ejWef from './ej-wef.yaml'
+
+Ya viste para qué sirve tener los logs en un lugar central. Esta lección es el cómo: rsyslog, que ya viene instalado en Rocky y en Ubuntu, sabe mandar los logs a otro equipo y también recibirlos. Windows trae su propio mecanismo para lo mismo. En la próxima lección vas a ver plataformas que agregan búsqueda y tableros encima, pero el camino de los mensajes es siempre parecido a este.
+
+<AntesDeEmpezar>
+- journald, rsyslog y las facilidades y prioridades de syslog (lección 1.3.5).
+- firewalld (lección 1.6.5).
+- GPO en Active Directory (módulo 3.3).
+</AntesDeEmpezar>
+
+## El camino
+
+<DiagramaInteractivo datos={envDatos} svg={env} alt="Arriba, tres cajas. En cada servidor Linux: journald recibe todo, rsyslog lo lee con imjournal en Rocky o por el socket imuxsock en Ubuntu, una regla elige qué se manda y la acción omfwd dice a dónde y cómo, con una cola LinkedList que espera en disco si el central no está. El viaje: TCP 514 confirma la entrega (@@ en la sintaxis clásica), UDP 514 se manda y no se sabe si llegó (@), TLS 6514 cifra con certificados, y el firewall del central tiene que estar abierto. El servidor central logs01: module imtcp, input en el 514 con un ruleset remotos, separado de lo local, y una plantilla que guarda un archivo por equipo y programa; rsyslogd -N1 revisa antes de reiniciar. Abajo, Windows Event Forwarding: los equipos de origen, por una GPO, conocen al recolector y le dan permiso de lectura a Network Service; por WinRM traen la suscripción y mandan solo los eventos que pide; en el recolector, configurado con wecutil, llegan a Forwarded Events y de ahí a la plataforma con un agente." />
+
+## La configuración de rsyslog
+
+`/etc/rsyslog.conf` carga los módulos y tiene las reglas de fábrica; lo propio va en archivos aparte en `/etc/rsyslog.d/`, que se leen en orden alfabético (por eso los nombres empiezan con números). Conviven dos sintaxis:
+
+```text
+# Clásica: selector y acción en una línea
+authpriv.*                       /var/log/secure
+*.info;mail.none;authpriv.none   /var/log/messages
+*.*                              @@logs01:514       # @@ es TCP, @ es UDP
+
+# RainerScript: la moderna, con parámetros con nombre
+module(load="imtcp")
+input(type="imtcp" port="514")
+if $programname == "nginx" then {
+  action(type="omfile" file="/var/log/nginx-syslog.log")
+  stop
+}
+```
+
+El **selector** es `facilidad.prioridad`: `authpriv.*` son todos los mensajes de autenticación privada, `*.info` todo lo que sea info o más grave, `mail.none` excluye el correo. Para lo nuevo conviene RainerScript, que se lee mejor y avisa los errores con más precisión. Las acciones que más vas a usar, `omfile` (escribir un archivo) y `omfwd` (mandar a otro equipo), vienen incorporadas: no hace falta cargarlas.
+
+Antes de reiniciar, siempre `rsyslogd -N1`: revisa toda la configuración (con los archivos de rsyslog.d) y dice en qué archivo y línea está el error. Para probar, `logger -t prueba "un mensaje"` genera una línea como si fuera de un programa llamado prueba.
+
+## Mandar y recibir
+
+En los equipos que mandan:
+
+```text
+# /etc/rsyslog.d/90-central.conf
+*.* action(type="omfwd" target="logs01" port="514" protocol="tcp"
+           queue.type="LinkedList" queue.filename="central"
+           queue.saveOnShutdown="on" action.resumeRetryCount="-1")
+```
+
+- **UDP o TCP.** UDP es lo histórico y lo que usan muchos equipos de red: rápido, pero si el central no está o la red pierde un paquete, el mensaje desaparece sin aviso. TCP confirma la entrega. Para servidores, siempre TCP.
+- **La cola.** Sin ella, si el central se cae, rsyslog suspende la acción y los mensajes de ese rato se pierden. Con `queue.type="LinkedList"` esperan en memoria; con `queue.filename`, si se acumulan muchos o se apaga el equipo, pasan a disco. `resumeRetryCount="-1"` es reintentar siempre.
+- **TLS.** Por TCP los logs viajan en texto plano: cualquiera en el camino puede leerlos. Fuera de una red de confianza se usa TLS en el 6514, con el paquete rsyslog-gnutls (o rsyslog-openssl) y certificados como los de la lección 4.2.
+
+En el servidor central, una entrada imtcp con su propio ruleset, para que lo que llega por la red no se mezcle con los logs del propio servidor, y una plantilla que arma la ruta con el nombre del equipo:
+
+```text
+# /etc/rsyslog.d/10-remotos.conf
+module(load="imtcp")
+input(type="imtcp" port="514" ruleset="remotos")
+template(name="PorEquipo" type="string" string="/var/log/remote/%HOSTNAME%/%PROGRAMNAME%.log")
+ruleset(name="remotos") {
+  action(type="omfile" dynaFile="PorEquipo")
+}
+```
+
+Y el 514/tcp abierto en firewalld, solo para las redes de los servidores si se puede. En Rocky, SELinux ya deja usar el 514 a rsyslog; un puerto distinto hay que etiquetarlo con `semanage port -a -t syslogd_port_t -p tcp PUERTO`. Los archivos del central también rotan: un archivo de logrotate para `/var/log/remote/*/*.log` (lección 1.3.5).
+
+<Terminal ejercicio={ejReenvio} />
+
+Ahora corregí la configuración de un compañero:
+
+<EditorConfig ejercicio={ejConfig} />
+
+## ¿Y journald?
+
+En las distribuciones actuales todo pasa primero por journald, y rsyslog toma los mensajes de ahí. Dos ajustes que conviene conocer, en `/etc/systemd/journald.conf`:
+
+- `Storage=persistent` guarda el journal en disco (`/var/log/journal`), así sobrevive a un reinicio. Rocky lo deja en `auto`, que es persistente si la carpeta existe.
+- `SystemMaxUse=` limita cuánto ocupa en disco.
+
+systemd también trae su propio envío (`systemd-journal-upload` y `systemd-journal-remote`), que conserva todos los campos del journal, pero es poco común en empresas. Lo habitual es rsyslog o un agente como Grafana Alloy, que lee el journal directamente (lo vas a usar en la próxima lección).
+
+## Windows Event Forwarding
+
+Windows no habla syslog, pero trae **Windows Event Forwarding** (WEF): un servidor **recolector** junta los eventos que le mandan los demás, sin instalar nada en ellos. Lo normal es que lo inicien los equipos de origen:
+
+1. En el recolector, `wecutil qc` configura el servicio Windows Event Collector.
+2. Se crea una **suscripción** (en el Visor de eventos, Suscripciones, o con `wecutil cs archivo.xml`): de qué equipos y qué eventos. Conviene filtrar: los 4624, 4625, 4720, 4726 del registro Security, no todo.
+3. Una GPO para los equipos de origen dice cuál es el recolector (Configure target Subscription Manager: `Server=http://col01.empresa.local:5985/wsman/SubscriptionManager/WEC,Refresh=60`), deja WinRM en inicio automático y agrega NETWORK SERVICE al grupo Event Log Readers, para que pueda leer el registro Security.
+4. Los eventos llegan al registro **Forwarded Events** del recolector. `wecutil gr NombreSuscripción` muestra qué equipos están activos.
+
+Viaja por WinRM (HTTP 5985), autenticado y cifrado con Kerberos dentro del dominio. Desde el recolector, un agente (Alloy, o NXLog, o el de la plataforma que se use) lleva los eventos a la plataforma central junto con los de Linux.
+
+<Ordenar ejercicio={ejWef} />
+
+<EnSimple>
+rsyslog ya viene en Linux: con una acción omfwd manda los logs a otro equipo, mejor por TCP y con una cola para que no se pierdan si el central se cae, y en el central una entrada imtcp con su ruleset y una plantilla los guarda en un archivo por equipo. rsyslogd -N1 revisa antes de reiniciar. journald es el primer paso del camino en Linux, y en Windows, Windows Event Forwarding junta los eventos en un recolector usando una suscripción y una GPO.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="UDP para lo importante">
+    @logs01 (una sola arroba) es UDP: si el central está caído o reiniciando, esos mensajes no existen más. @@ o protocol="tcp", y una cola.
+  </ErrorComun>
+  <ErrorComun titulo="Reiniciar sin rsyslogd -N1">
+    Un error de sintaxis en un archivo de rsyslog.d y el servidor central deja de recibir los logs de todos. Primero rsyslogd -N1.
+  </ErrorComun>
+  <ErrorComun titulo="Recibir sin ruleset">
+    Si la entrada imtcp no tiene un ruleset propio, los mensajes de todos los equipos terminan mezclados en /var/log/messages del central.
+  </ErrorComun>
+  <ErrorComun titulo="Olvidarse del firewall del central">
+    El cliente muestra "cannot connect ... No route to host" o "Connection timed out" en su journal: firewalld del central no deja pasar el 514.
+  </ErrorComun>
+  <ErrorComun titulo="WEF sin permiso sobre Security">
+    Los equipos aparecen en la suscripción pero no llegan inicios de sesión: falta NETWORK SERVICE en Event Log Readers (o el permiso sobre el registro Security).
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- rsyslog: lo propio en /etc/rsyslog.d/, sintaxis clásica (facilidad.prioridad acción) o RainerScript; rsyslogd -N1 antes de reiniciar; logger para probar.
+- Mandar: action(type="omfwd" ... protocol="tcp") con queue.type LinkedList, queue.filename y resumeRetryCount -1. @@ es TCP, @ es UDP; TLS en el 6514.
+- Recibir: module imtcp, input en el 514 con ruleset propio, plantilla con %HOSTNAME% y %PROGRAMNAME%, firewall abierto, logrotate.
+- journald: Storage=persistent y SystemMaxUse; rsyslog o Alloy lo leen.
+- Windows Event Forwarding: wecutil qc, suscripción con los eventos que importan, GPO con el recolector, WinRM y Event Log Readers; llegan a Forwarded Events.
+</Resumen>

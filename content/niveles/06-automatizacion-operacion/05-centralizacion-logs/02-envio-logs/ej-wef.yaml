@@ -1,0 +1,15 @@
+tipo: ordenar
+consigna: >-
+  Querés que todos los servidores del dominio le manden sus inicios de sesión y los cambios de
+  cuentas a col01, el recolector. Ordená los pasos.
+pasos:
+  - "En col01, configurar el servicio recolector: wecutil qc"
+  - "En col01, crear la suscripción iniciada por los equipos de origen, con el grupo de servidores y los eventos 4624, 4625, 4720 y 4726"
+  - "En una GPO para los servidores, configurar el recolector (Configure target Subscription Manager) con la dirección de col01"
+  - "En la misma GPO, dejar el servicio WinRM en inicio automático y agregar NETWORK SERVICE al grupo Event Log Readers"
+  - "En un servidor, aplicar la GPO con gpupdate /force"
+  - "En col01, comprobar con wecutil gr que el servidor está activo y que los eventos llegan a Forwarded Events"
+explicacion: >-
+  La suscripción va antes que la GPO: si los equipos buscan al recolector y no hay suscripción, no
+  tienen nada que mandar. El permiso de lectura es el paso que más se olvida: sin él, los equipos
+  se conectan pero no mandan nada del registro Security, que justamente es el que más importa.

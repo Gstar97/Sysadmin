@@ -1,0 +1,6 @@
+- { id: t1, frente: "Mandar todo a un central con rsyslog", dorso: "*.* action(type=\"omfwd\" target=\"logs01\" port=\"514\" protocol=\"tcp\" queue.type=\"LinkedList\" queue.filename=\"central\" action.resumeRetryCount=\"-1\")" }
+- { id: t2, frente: "@ y @@ en rsyslog", dorso: "@ es UDP (se pierde sin aviso), @@ es TCP (confirma la entrega). TLS va en el 6514 con certificados." }
+- { id: t3, frente: "Recibir en el central", dorso: "module(load=\"imtcp\"), input(type=\"imtcp\" port=\"514\" ruleset=\"remotos\"), plantilla con %HOSTNAME%/%PROGRAMNAME% y firewall abierto." }
+- { id: t4, frente: "Antes de reiniciar rsyslog", dorso: "rsyslogd -N1 (revisa rsyslog.conf y rsyslog.d). Para probar: logger -t prueba \"mensaje\"." }
+- { id: t5, frente: "journald.conf", dorso: "Storage=persistent (sobrevive a reinicios) y SystemMaxUse= (cuánto ocupa)." }
+- { id: t6, frente: "Windows Event Forwarding", dorso: "wecutil qc, suscripción con los eventos, GPO con el recolector, WinRM y Event Log Readers. Llegan a Forwarded Events." }
