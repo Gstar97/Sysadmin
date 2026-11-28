@@ -1,0 +1,101 @@
+---
+id: n6-m5-l3
+titulo: Plataformas de logs
+minutos: 180
+objetivos:
+  - Desplegar Grafana Loki y mandarle logs con Grafana Alloy, desde archivos y desde el journal, con etiquetas útiles.
+  - Consultar los logs desde logcli y desde Grafana, y entender cómo guarda Loki y por qué las etiquetas importan.
+  - Comparar Loki con Elastic, OpenSearch y Graylog y elegir según el caso.
+glosario: [loki, grafana-alloy, etiquetas-loki, elasticsearch]
+verificado: 2026-11
+---
+
+import plat from './plataformas.svg?raw'
+import platDatos from './plataformas.yaml'
+import ejLoki from './ej-loki.yaml'
+import ejElegir from './ej-elegir.yaml'
+
+Con rsyslog los logs ya llegan a un lugar, pero quedan en archivos de texto: para buscar algo hay que entrar al servidor y usar grep. Una **plataforma de logs** los guarda de forma que se puedan buscar rápido, desde una web, cruzando equipos y horarios, y disparar alertas. Hay varias; esta lección arma una con **Grafana Loki**, que encaja con lo que ya montaste en el módulo 6.4 (Grafana y Prometheus), y la compara con las otras grandes.
+
+<AntesDeEmpezar>
+- Grafana (lección 6.4.4) y las etiquetas de Prometheus (lección 6.4.3).
+- Envío de logs con rsyslog y journald (lección 6.5.2).
+</AntesDeEmpezar>
+
+## Las opciones
+
+<DiagramaInteractivo datos={platDatos} svg={plat} alt="Tabla comparativa de cuatro columnas. Grafana Loki: indexa solo las etiquetas y recorre el texto al buscar; pide poca RAM y disco y puede guardar en almacenamiento barato; se busca con LogQL desde Grafana o logcli; se arma con Alloy en cada equipo, Loki y Grafana (Promtail llegó a fin de vida); licencia AGPLv3; conviene si ya usás Grafana. Elastic Stack: indexa cada palabra de cada línea; pide mucha RAM y disco; se busca en Kibana con KQL, Lucene o ES|QL; se arma con Elastic Agent o Beats, Logstash, Elasticsearch y Kibana; licencia AGPLv3, Elastic License o SSPL con funciones pagas; conviene para búsqueda y análisis. OpenSearch: igual que Elastic, es un fork de Elasticsearch 7.10; se busca en OpenSearch Dashboards; se arma con Fluent Bit o Data Prepper; licencia Apache 2.0; Elastic sin ataduras. Graylog: usa OpenSearch por debajo más MongoDB; tiene su propia web con streams, alertas y tableros; recibe syslog, GELF o Beats directo; licencia Open gratis con SSPL y ediciones pagas; todo en uno, simple." />
+
+La diferencia de fondo está en **qué indexan**. Elasticsearch y OpenSearch arman un índice de cada palabra (como el índice de un libro), así que encuentran cualquier cosa al instante, pero ese índice ocupa casi tanto como los logs y pide mucha memoria. Loki solo indexa las etiquetas de cada grupo de líneas y, al buscar, recorre el texto de los grupos que elegiste: guarda mucho más barato, pero hay que saber más o menos dónde buscar.
+
+<Emparejar ejercicio={ejElegir} />
+
+## Loki y Alloy
+
+Las piezas:
+
+- **Loki** recibe las líneas, las agrupa en **streams** (una combinación de etiquetas, como `{host="web01", job="auth"}`), las comprime y las guarda. Para empezar alcanza un solo servidor con la configuración de fábrica (`/etc/loki/config.yml`) guardando en disco; en grande se separa en varios componentes y guarda en almacenamiento de objetos (S3, MinIO).
+- **Grafana Alloy** es el agente de cada equipo: lee archivos y el journal, agrega etiquetas y manda a Loki. Reemplaza a **Promtail**, que llegó a fin de vida en marzo de 2026. Alloy también puede juntar métricas (el módulo anterior) con el mismo agente.
+- **Grafana** consulta Loki (origen de datos tipo loki, lección 6.4.4) y lo muestra en **Explore** o en tableros, al lado de las métricas. Desde la terminal, **logcli** hace lo mismo.
+
+La configuración de Alloy (`/etc/alloy/config.alloy`) es una cadena de **componentes**: cada uno hace una cosa y le pasa el resultado al siguiente con `forward_to`.
+
+```text
+local.file_match "sistema" {                // qué archivos
+  path_targets = [{"__path__" = "/var/log/auth.log", job = "auth", host = constants.hostname}]
+}
+loki.source.file "sistema" {                // leerlos
+  targets    = local.file_match.sistema.targets
+  forward_to = [loki.write.mon01.receiver]
+}
+loki.write "mon01" {                        // mandarlos a Loki
+  endpoint { url = "http://mon01:3100/loki/api/v1/push" }
+}
+```
+
+`alloy validate` revisa la configuración y `alloy fmt` la ordena. Alloy corre como el usuario `alloy`, que necesita permiso para leer lo que le pidas: en Ubuntu está en el grupo adm (que lee /var/log/auth.log); en Rocky, /var/log/secure es solo de root, y lo práctico es leer el **journal** con `loki.source.journal`, porque alloy está en el grupo systemd-journal.
+
+<Terminal ejercicio={ejLoki} />
+
+## Las etiquetas, bien elegidas
+
+En Loki las etiquetas lo son todo: definen los streams y son lo único indexado.
+
+- **Pocas y con pocos valores distintos.** host, job, unit, entorno: bien. El id de usuario, la IP de cada cliente o el id de cada pedido como etiqueta crean millones de streams y Loki se vuelve lento (es la "cardinalidad" de la lección 6.4.3). Esos datos se quedan dentro de la línea y se filtran al buscar.
+- **Las mismas en métricas y en logs.** Si Prometheus usa `instance="web01:9100"` y Loki `host="web01"`, en Grafana cuesta saltar de un gráfico a los logs del mismo momento. Conviene acordar nombres.
+
+## Retención y espacio
+
+Loki borra lo viejo con el **compactor**: en `/etc/loki/config.yml`, `limits_config.retention_period` (por ejemplo 744h, 31 días) y `compactor.retention_enabled: true`. Se puede tener retención distinta por stream: más tiempo para `{job="auth"}`, menos para lo que es ruido. Cuánto ocupa depende de cuánto se manda: Loki comprime bien (de 5 a 10 veces), y el disco se calcula con lo que generan los equipos por día, comprimido, por los días de retención.
+
+Elastic y OpenSearch hacen lo mismo con políticas de ciclo de vida (ILM e ISM): los índices pasan de discos rápidos a lentos y después se borran. Graylog lo resuelve con su propia rotación de índices.
+
+<EnSimple>
+Una plataforma de logs guarda lo que mandan los equipos de forma que se pueda buscar, cruzar y alertar desde una web. Elastic y OpenSearch indexan cada palabra: buscan cualquier cosa al instante, pero piden mucha memoria y disco. Loki indexa solo las etiquetas: es barato y encaja con Grafana, pero hay que saber dónde buscar. Graylog es una aplicación completa encima de OpenSearch. Con Loki, Alloy es el agente en cada equipo (lee archivos o el journal, pone etiquetas y manda), y las etiquetas tienen que ser pocas y con pocos valores.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Etiquetas con miles de valores">
+    Poner la IP del cliente o el usuario como etiqueta crea un stream por cada valor y Loki se arrastra. Esos datos van en la línea y se filtran con |= o con un parser.
+  </ErrorComun>
+  <ErrorComun titulo="Alloy sin permiso para leer">
+    El journal de Alloy dice "permission denied" y en Loki no aparece nada de ese archivo. Leer el journal, o dar permiso de lectura al usuario alloy (por grupo o con una ACL), nunca correr Alloy como root.
+  </ErrorComun>
+  <ErrorComun titulo="Loki sin retención">
+    Sin retention_period ni compactor, el disco crece hasta llenarse. Definir cuánto se guarda desde el primer día.
+  </ErrorComun>
+  <ErrorComun titulo="Instalar Promtail en 2026">
+    Llegó a fin de vida en marzo de 2026: no recibe más arreglos de seguridad. Lo nuevo es Alloy, que además convierte configuraciones de Promtail con alloy convert.
+  </ErrorComun>
+  <ErrorComun titulo="Elegir Elastic para un servidor chico">
+    Elasticsearch con pocos GB de RAM anda mal y se cae. Para un equipo chico y un servidor modesto, Loki o Graylog dan más con menos.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- Elastic y OpenSearch indexan todo el texto (potentes, caros); Loki solo las etiquetas (barato, mejor si sabés dónde buscar); Graylog es todo en uno sobre OpenSearch.
+- Loki agrupa las líneas en streams por etiquetas; se consulta con LogQL desde Grafana (Explore) o logcli.
+- Alloy, el agente: local.file_match y loki.source.file para archivos, loki.source.journal para el journal, loki.write para mandar; alloy validate y alloy fmt.
+- Etiquetas pocas, con pocos valores, y las mismas que en las métricas.
+- Retención: retention_period y compactor en Loki; ILM o ISM en Elastic y OpenSearch.
+</Resumen>

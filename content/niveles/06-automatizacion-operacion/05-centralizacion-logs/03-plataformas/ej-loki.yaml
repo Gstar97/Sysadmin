@@ -1,0 +1,153 @@
+tipo: terminal
+shell: bash
+titulo: Loki con Alloy en dos servidores
+descripcion: >-
+  En mon01 (192.168.10.30, Rocky Linux 10) están instalados Loki y logcli, del repositorio de
+  Grafana. En web01 (Ubuntu) y db01 (Rocky Linux) está instalado Alloy, sin configurar. Entrás a
+  los dos por SSH con clave, con sudo.
+estado_inicial:
+  distro: rocky
+  hostname: mon01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+  paquetes: { instalados: [loki, logcli] }
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.30/24, estado: UP }
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.11 web01\n192.168.10.21 db01\n192.168.10.30 mon01\n" }
+  servidores:
+    - hostname: web01
+      ip: 192.168.10.11
+      distro: ubuntu
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      paquetes: { instalados: [alloy] }
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.30 mon01\n" }
+    - hostname: db01
+      ip: 192.168.10.21
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      paquetes: { instalados: [alloy] }
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.30 mon01\n" }
+pasos:
+  - consigna: >-
+      Arrancá y habilitá Loki en mon01, abrí el 3100/tcp en firewalld de forma permanente y
+      comprobá que responde en /ready.
+    verificar:
+      - { servicio: loki, activo: true, habilitado: true }
+      - { firewall_permite: 3100/tcp }
+      - { salida_contiene: ready }
+    pistas:
+      - "sudo systemctl enable --now loki"
+      - "curl -s localhost:3100/ready"
+    solucion:
+      - sudo systemctl enable --now loki
+      - sudo firewall-cmd --permanent --add-port=3100/tcp && sudo firewall-cmd --reload
+      - curl -s localhost:3100/ready
+    explicacion: >-
+      Loki recibe por HTTP en el 3100 (/loki/api/v1/push) y guarda los logs comprimidos en
+      /var/lib/loki, ordenados por sus etiquetas. La configuración de fábrica (/etc/loki/config.yml)
+      sirve para un solo servidor; la retención (cuánto guarda) también se define ahí.
+  - consigna: >-
+      En web01, escribí /etc/alloy/config.alloy para mandar a Loki /var/log/auth.log (job auth) y
+      /var/log/syslog (job syslog), con la etiqueta host igual al nombre del equipo. Revisalo con
+      alloy validate, arrancá y habilitá Alloy.
+    verificar:
+      - { en: web01, verificar: { servicio: alloy, activo: true, habilitado: true } }
+      - { loki_lineas: '{host="web01", job="auth"}' }
+    pistas:
+      - "local.file_match con path_targets (una entrada por archivo, con __path__, job y host = constants.hostname), loki.source.file que los lee y loki.write con la URL de Loki."
+      - "La URL es http://mon01:3100/loki/api/v1/push."
+      - "ssh web01 \"sudo alloy validate /etc/alloy/config.alloy\""
+    solucion:
+      - |-
+        ssh web01 "sudo tee /etc/alloy/config.alloy >/dev/null" <<'EOF'
+        local.file_match "sistema" {
+          path_targets = [
+            {"__path__" = "/var/log/auth.log", job = "auth", host = constants.hostname},
+            {"__path__" = "/var/log/syslog", job = "syslog", host = constants.hostname},
+          ]
+        }
+
+        loki.source.file "sistema" {
+          targets    = local.file_match.sistema.targets
+          forward_to = [loki.write.mon01.receiver]
+        }
+
+        loki.write "mon01" {
+          endpoint {
+            url = "http://mon01:3100/loki/api/v1/push"
+          }
+        }
+        EOF
+      - ssh web01 "sudo alloy validate /etc/alloy/config.alloy && sudo systemctl enable --now alloy"
+      - logcli labels host
+    explicacion: >-
+      La configuración de Alloy es una cadena de componentes: uno encuentra los archivos, otro los
+      lee y otro los manda. Cada componente le pasa lo suyo al siguiente con forward_to. Las
+      etiquetas (host, job) son lo que después se usa para elegir qué logs mirar: pocas y con
+      pocos valores distintos.
+  - consigna: >-
+      En db01 /var/log/secure es solo de root, así que conviene leer el journal: configurá Alloy con
+      loki.source.journal (job journal, host igual al nombre del equipo) y una regla que pase la
+      unidad de systemd a una etiqueta unit. Arrancalo, provocá un intento de SSH fallido
+      (ssh nadie@db01) y comprobá que llegó a Loki.
+    verificar:
+      - { en: db01, verificar: { servicio: alloy, activo: true } }
+      - { loki_lineas: '{host="db01", unit="sshd.service"} |= "Invalid user nadie"' }
+    pistas:
+      - "loki.relabel \"journal\" con forward_to = [] y un bloque rule con source_labels = [\"__journal__systemd_unit\"] y target_label = \"unit\"."
+      - "loki.source.journal \"sistema\" con relabel_rules = loki.relabel.journal.rules, labels = {job = \"journal\", host = constants.hostname} y forward_to a loki.write."
+      - "ssh -o BatchMode=yes nadie@db01 true (va a fallar: es lo que buscamos)."
+    solucion:
+      - |-
+        ssh db01 "sudo tee /etc/alloy/config.alloy >/dev/null" <<'EOF'
+        loki.relabel "journal" {
+          forward_to = []
+
+          rule {
+            source_labels = ["__journal__systemd_unit"]
+            target_label  = "unit"
+          }
+        }
+
+        loki.source.journal "sistema" {
+          forward_to    = [loki.write.mon01.receiver]
+          relabel_rules = loki.relabel.journal.rules
+          labels        = {job = "journal", host = constants.hostname}
+        }
+
+        loki.write "mon01" {
+          endpoint {
+            url = "http://mon01:3100/loki/api/v1/push"
+          }
+        }
+        EOF
+      - ssh db01 "sudo alloy validate /etc/alloy/config.alloy && sudo systemctl enable --now alloy"
+      - ssh -o BatchMode=yes nadie@db01 true
+      - logcli query '{host="db01", unit="sshd.service"} |= "nadie"'
+    explicacion: >-
+      El usuario alloy está en el grupo systemd-journal, así que puede leer todo el journal sin
+      tocar permisos de archivos. Los campos del journal llegan como etiquetas internas
+      (__journal__systemd_unit); las que empiezan con __ se descartan si no las pasás a una
+      etiqueta propia con una regla.
+  - consigna: >-
+      Con logcli, buscá en los dos servidores a la vez todos los "Invalid user" de la última hora.
+    verificar:
+      - { comando_usado: logcli }
+      - { salida_contiene: "Invalid user nadie" }
+    pistas:
+      - "logcli query --since=1h '{host=~\"web01|db01\"} |= \"Invalid user\"'"
+    solucion:
+      - ssh -o BatchMode=yes nadie@web01 true
+      - logcli query --since=1h '{host=~"web01|db01"} |= "Invalid user"'
+    explicacion: >-
+      Primero el selector entre llaves elige los streams por etiquetas (rápido: Loki solo indexa
+      las etiquetas) y después |= filtra el texto de las líneas. Es la misma consulta que usa
+      Grafana en Explore; en la lección 6.5.4 la convertís en una alerta.

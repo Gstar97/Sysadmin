@@ -1,0 +1,77 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 2
+  enunciado: ¿Cuál es la diferencia principal entre Loki y Elasticsearch?
+  opciones:
+    - { texto: "Loki indexa solo las etiquetas de cada stream; Elasticsearch indexa cada palabra del texto", correcta: true, explicacion: "Por eso Loki es más barato y Elasticsearch busca texto libre más rápido." }
+    - { texto: "Loki solo recibe syslog y Elasticsearch solo JSON", explicacion: "Los dos reciben cualquier línea." }
+    - { texto: "Loki no guarda los logs, solo los reenvía", explicacion: "Los guarda comprimidos." }
+    - { texto: "Elasticsearch no tiene interfaz web", explicacion: "Kibana es su interfaz." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: En 2026, ¿qué agente se usa para mandar logs a Loki?
+  opciones:
+    - { texto: "Grafana Alloy", correcta: true, explicacion: "Promtail llegó a fin de vida en marzo de 2026." }
+    - { texto: "Promtail", explicacion: "Ya no recibe actualizaciones." }
+    - { texto: "Kibana", explicacion: "Es la interfaz de Elastic." }
+    - { texto: "logcli", explicacion: "Consulta, no manda." }
+- id: p03
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Cuál de estas etiquetas es una mala idea en Loki?
+  opciones:
+    - { texto: "ip_cliente, con la IP de cada visitante del sitio", correcta: true, explicacion: "Miles de valores: miles de streams. Va en la línea." }
+    - { texto: "host", explicacion: "Pocos valores." }
+    - { texto: "job", explicacion: "Pocos valores." }
+    - { texto: "entorno (produccion, pruebas)", explicacion: "Dos o tres valores." }
+- id: p04
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: En db01 (Rocky) configuraste Alloy para leer /var/log/secure y en Loki no aparece nada. ¿Qué pasa?
+  salida: |
+    $ sudo journalctl -u alloy --no-pager | tail -1
+    nov 28 17:20:11 db01 alloy[1402]: ts=2026-11-28T17:20:11Z level=warn msg="failed to tail file" component_path=/ component_id=loki.source.file path=/var/log/secure error="open /var/log/secure: permission denied"
+  opciones:
+    - { texto: "El usuario alloy no puede leer /var/log/secure (es solo de root): conviene leer el journal con loki.source.journal", correcta: true, explicacion: "alloy está en systemd-journal; también se puede dar una ACL de lectura." }
+    - { texto: "Loki está caído", explicacion: "El error es al leer el archivo, antes de mandar." }
+    - { texto: "El archivo no existe", explicacion: "Sería no such file or directory." }
+    - { texto: "Hay que correr Alloy como root", explicacion: "Funciona, pero le da al agente más permisos de los que necesita." }
+- id: p05
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Qué es OpenSearch?
+  opciones:
+    - { texto: "Una copia libre de Elasticsearch (y Kibana), con licencia Apache 2.0, mantenida por la Linux Foundation", correcta: true, explicacion: "Nació en 2021 cuando Elastic cambió su licencia." }
+    - { texto: "Un agente para mandar logs", explicacion: "No." }
+    - { texto: "La versión paga de Graylog", explicacion: "Graylog usa OpenSearch por debajo." }
+    - { texto: "Un lenguaje de consultas de Loki", explicacion: "Ese es LogQL." }
+- id: p06
+  tipo: completar_comando
+  dificultad: 2
+  enunciado: Desde la terminal, buscá en Loki las líneas con "Invalid user" de web01.
+  prompt: "[ana@mon01 ~]$"
+  aceptadas:
+    - "logcli query '{host=\"web01\"} |= \"Invalid user\"'"
+    - "logcli query '{host=\"web01\"} |= \"Invalid user\"' --since=1h"
+  explicacion: El selector entre llaves elige los streams y |= filtra el texto.
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: En la configuración de Alloy, ¿qué hace forward_to?
+  opciones:
+    - { texto: "Dice a qué componente le pasa lo que produce (por ejemplo, a loki.write)", correcta: true, explicacion: "Así se encadenan los componentes." }
+    - { texto: "Reenvía la configuración a otro servidor", explicacion: "No." }
+    - { texto: "Define la URL de Loki", explicacion: "Eso va en el endpoint de loki.write." }
+    - { texto: "Elige qué archivos leer", explicacion: "Eso es local.file_match." }
+- id: p08
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué hace falta para que Loki borre los logs viejos? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "limits_config.retention_period con el tiempo a guardar", correcta: true, explicacion: "Por ejemplo 744h." }
+    - { texto: "compactor con retention_enabled: true", correcta: true, explicacion: "Es el que borra." }
+    - { texto: "logrotate sobre /var/lib/loki", explicacion: "Rompería los datos de Loki." }
+    - { texto: "Reiniciar Loki todas las noches", explicacion: "No borra nada." }
