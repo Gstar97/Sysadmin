@@ -1,0 +1,157 @@
+---
+titulo: Infraestructura como código y observabilidad
+horas: 24
+entregables:
+  - Repositorio Git con roles de Ansible que despliegan desde cero servidores web, de base de datos y de monitoreo.
+  - Zabbix o Prometheus con Grafana y alertas configuradas.
+  - Loki con logs centralizados de toda la infraestructura.
+  - Herramienta en Python que genera un reporte de estado, programada.
+  - Prueba de reconstrucción completa del entorno desde el repositorio.
+---
+
+import maqueta from './proyecto-maqueta.yaml'
+import verificacion from './proyecto-verificacion.yaml'
+
+## El pedido
+
+Este proyecto cierra el Nivel 6. Ejemplo S.A. ya tiene servidores, un clúster y respaldos (niveles 3 a 5), pero todo depende de que alguien se acuerde de cómo se hizo y de que alguien mire.
+
+```text
+De: Martín Sosa <martin.sosa@ejemplo.test>
+Asunto: Que no dependa de una persona
+
+Hola. Después de lo del disco lleno del mes pasado, la gerencia pidió tres cosas:
+
+- Enterarnos de los problemas antes que los clientes. Que algo avise solo, al chat de
+  guardia lo urgente y al correo lo demás.
+- Si un servidor se rompe, volver a tenerlo igual en un rato, sin depender de que
+  vos te acuerdes de cómo lo armaste. Si mañana te vas de vacaciones, otro tiene que
+  poder hacerlo.
+- Cuando pasa algo raro (alguien que intenta entrar, un error en la tienda), saber
+  qué pasó y en qué equipo, sin entrar a uno por uno.
+
+Y un pedido mío: un resumen cada lunes a primera hora de cómo estuvo la semana
+(qué se cayó, cuánto disco queda, intentos de acceso), para no tener que preguntarte.
+
+Gracias,
+Martín
+```
+
+Vas a trabajar en tres lugares: el **papel** (el diseño), la **plataforma** (la maqueta) y tus **máquinas virtuales**: el nodo de control con el repositorio, web01, db01, mon01 y win01 de los laboratorios del nivel, idealmente como VM del clúster del Nivel 5.
+
+| Fase | Se apoya en | Tiempo estimado |
+| --- | --- | --- |
+| 1. Diseño y repositorio | Módulos 6.1 y 6.4 | 2 h |
+| 2. Maqueta en la plataforma | Módulos 6.3 a 6.5 | 2 h |
+| 3. Los servidores como código | Módulo 6.3 | 4 h |
+| 4. Monitoreo y alertas | Módulo 6.4 | 4 h |
+| 5. Logs centralizados | Módulo 6.5 | 3 h |
+| 6. El reporte de los lunes | Módulo 6.2 | 3 h |
+| 7. La prueba de reconstrucción | Todo el nivel | 4 h |
+| 8. Documentación y entrega | Lección 6.1.5 | 2 h |
+
+## 1. Diseño y repositorio
+
+En tu cuaderno, antes de escribir código:
+
+- **El repositorio**: la estructura (inventario por entorno, group_vars, roles base, web, db, monitoreo, agentes y logs, site.yml), dónde van los secretos (Vault) y cómo se trabaja: ramas, pull request y ansible-lint en el pre-commit (módulo 6.1 y lección 6.3.6).
+- **Qué se monitorea**: por servidor y por servicio, con USE y RED (lección 6.4.1). Prometheus o Zabbix, con el porqué; Grafana para mirar.
+- **Qué avisa y a quién**: cada alerta con su severidad, su for, su receptor y su runbook (lección 6.4.5). Pocas y que pidan una acción.
+- **Qué logs se juntan**: de qué equipos, con qué etiquetas, cuánto tiempo se guardan y cuánto disco ocupan (lecciones 6.5.3 y 6.5.4).
+- **La hora**: todos los equipos con chrony contra el mismo servidor, y una alerta si alguno no sincroniza.
+
+**Criterio de calidad:** con el diseño en la mano se puede contestar "¿qué pasa y quién se entera si se cae db01?" y "¿cómo se suma un servidor nuevo?".
+
+## 2. Maqueta en la plataforma
+
+El esqueleto del proyecto en el simulador: inventario, un rol para los agentes y otro para el monitoreo, la configuración de Prometheus que sale del inventario, todo en Git, y un servidor "reinstalado" que vuelve a quedar igual con un solo comando.
+
+<Terminal ejercicio={maqueta} />
+
+## 3. Los servidores como código
+
+Sobre el proyecto del laboratorio del módulo 6.3:
+
+- **Rol base** para todos: usuarios y claves, sudo, SSH endurecido, chrony, firewall, actualizaciones automáticas de seguridad y los agentes (node_exporter o el agente de Zabbix, y Alloy).
+- **Rol web** (nginx con HTTPS y la aplicación) y **rol db** (PostgreSQL con sus usuarios y su respaldo diario), con las contraseñas cifradas con Vault.
+- **Rol para Windows** (win01): las características, el firewall y el agente, por SSH o WinRM (lección 6.3.7).
+
+**Criterio de calidad:** dos corridas seguidas de site.yml, la segunda con changed=0 en todos los equipos.
+
+## 4. Monitoreo y alertas
+
+- **Prometheus con node_exporter** (o **Zabbix** con sus plantillas para Linux y Windows), Alertmanager y Grafana, todo instalado y configurado por un rol: prometheus.yml con los objetivos tomados del inventario, las reglas en archivos del repositorio, los orígenes de datos y los tableros de Grafana provisionados desde archivos.
+- **Reglas mínimas**: equipo caído, disco que se llena (con predict_linear o timeleft), errores del servicio web, certificado por vencer, chrony sin sincronizar, y la de accesos fallidos (desde Loki).
+- **Avisos**: lo crítico al chat, lo demás al correo, con agrupamiento, inhibición del "equipo caído" sobre sus servicios y un runbook enlazado en cada alerta.
+
+**Criterio de calidad:** cada alerta se probó al menos una vez de punta a punta, y nada avisa si no pasa nada (una semana sin avisos falsos).
+
+## 5. Logs centralizados
+
+- **Loki** en mon01, instalado por el rol de monitoreo, con retención por tipo de log y el puerto abierto solo para el laboratorio.
+- **Alloy** en todos los Linux (journal y los archivos de nginx) y en win01 (los eventos de Security), configurado por el rol de agentes.
+- Un **tablero de accesos** en Grafana y las reglas del ruler de Loki para accesos fallidos en Linux y en Windows.
+
+**Criterio de calidad:** una búsqueda en Grafana encuentra, en todos los equipos a la vez, quién entró por SSH ayer.
+
+## 6. El reporte de los lunes
+
+Una herramienta en Python (módulo 6.2) que arma el resumen que pidió Martín, consultando las APIs que ya tenés:
+
+- **Disponibilidad**: el porcentaje de tiempo con `up == 1` de cada equipo en los últimos 7 días (`avg_over_time(up[7d])` en la API de Prometheus).
+- **Espacio**: el disco libre de cada equipo y cuánto falta para llenarse a este ritmo.
+- **Alertas**: las que se dispararon en la semana (desde Alertmanager, o contando `ALERTS` en Prometheus).
+- **Accesos**: los intentos fallidos por equipo y las IP que más lo intentaron (desde Loki).
+- **Salida**: un texto claro, guardado en /var/lib/reporte-estado/ con la fecha y mandado por correo.
+
+Con manejo de errores (si Loki no responde, el reporte sale igual y lo dice), configuración en un archivo aparte, su propio usuario de sistema, y un **timer de systemd** los lunes a las 07:00 (lección 1.3.4). Lo instala un rol de Ansible, como todo lo demás.
+
+**Criterio de calidad:** el reporte del lunes llegó solo, y si apagás Loki, el del lunes siguiente avisa que no pudo consultar los logs en lugar de fallar.
+
+## 7. La prueba de reconstrucción
+
+La prueba de que todo es código: borrá las VM (o creá unas nuevas desde la plantilla con cloud-init del Nivel 5) y reconstruí todo desde el repositorio, con el reloj corriendo.
+
+1. Equipos nuevos, solo con el sistema base, la red y tu clave SSH.
+2. Clonar el repositorio en el nodo de control y correr site.yml.
+3. Restaurar los datos que no son código (la base de datos, desde su respaldo).
+4. Verificar: los servicios andan, Prometheus ve todo, Loki recibe, las alertas llegan, Grafana tiene sus tableros.
+
+Anotá cuánto tardó cada parte y todo lo que tuviste que hacer a mano: cada cosa a mano es algo que falta en el repositorio. Corregilo y repetí con al menos un equipo.
+
+**Criterio de calidad:** la segunda reconstrucción no necesita ningún paso a mano fuera de crear las VM y restaurar los datos.
+
+## 8. Documentación y entrega
+
+Un `README.txt` en la raíz del repositorio, que pueda seguir otra persona:
+
+```text
+INFRAESTRUCTURA DE EJEMPLO S.A.
+Qué hay: equipos, roles, servicios, puertos.
+Cómo se trabaja: ramas, pull request, ansible-lint, Vault (dónde está la clave).
+Cómo se suma un servidor: inventario, grupo, site.yml --limit.
+Monitoreo: qué se mira, qué alerta, a quién; enlaces a los runbooks.
+Logs: qué se junta, dónde se busca, cuánto se guarda.
+El reporte de los lunes: qué dice, dónde se configura.
+Reconstrucción: el procedimiento y los tiempos medidos.
+```
+
+## Verificación final
+
+<PasosGuiados ejercicio={verificacion} />
+
+## Revisión antes de entregar
+
+| Criterio | Falta | Bien | Muy bien |
+| --- | --- | --- | --- |
+| Repositorio | Archivos sueltos | Roles, inventario y site.yml en Git | Pull request, ansible-lint en pre-commit y secretos con Vault |
+| Idempotencia | Cambia en cada corrida | changed=0 en la segunda corrida | --check --diff sin cambios después de días andando |
+| Monitoreo | Sin alertas | Prometheus o Zabbix con Grafana y alertas | Configuración desde el inventario, tableros provisionados y alertas con runbook |
+| Avisos | Nadie se entera | Correo para todo | Chat para lo crítico, agrupamiento, inhibición y cada alerta probada |
+| Logs | En cada equipo | Loki con todos los Linux | Linux y Windows, retención por tipo y alertas desde los logs |
+| Reporte | Sin reporte | Script que arma el resumen | Programado con un timer, robusto ante fallas e instalado por Ansible |
+| Reconstrucción | Sin probar | Un equipo reconstruido desde el repositorio | Todo el entorno reconstruido, tiempos medidos y sin pasos a mano |
+
+<Consejo>
+Tomá instantáneas de todo con el nombre `entrega-nivel-6`. En el Nivel 7 este mismo repositorio va a levantar contenedores y recursos en la nube, y el monitoreo y los logs que armaste acá van a ser los que vigilen esa infraestructura nueva.
+</Consejo>

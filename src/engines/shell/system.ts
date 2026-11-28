@@ -614,6 +614,8 @@ export class System {
   }
   /** Lo que hace un paquete al instalarse además de copiar archivos (carpetas con dueño, un cluster...). */
   static installHooks: Record<string, (sys: System) => void> = {}
+  /** Después de instalar o quitar un paquete durante el ejercicio (crea o borra sus programas). */
+  static packageHooks: ((sys: System, name: string, what: 'install' | 'remove') => void)[] = []
 
   /** Regenera /proc y /sys con el estado actual (se llama antes de cada comando). */
   refreshVirtual() {
@@ -795,11 +797,13 @@ export class System {
     }
     for (const t of info.timers ?? []) if (!this.timers.has(t.name)) this.timers.set(t.name, packageTimer(this, t.name, t.description, t.calendar, t.enabled))
     System.installHooks[name]?.(this)
+    if (!silent) for (const h of System.packageHooks) h(this, name, 'install')
     return true
   }
 
   removePackage(name: string) {
     this.installed.delete(name)
+    for (const h of System.packageHooks) h(this, name, 'remove')
     for (const [svc, s] of this.services) if (s.pkg === name) this.services.delete(svc)
   }
 

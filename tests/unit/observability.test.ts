@@ -132,6 +132,19 @@ describe('Prometheus, Alertmanager y node_exporter en el simulador', () => {
   })
 })
 
+describe('paquetes instalados durante el ejercicio', () => {
+  it('dnf install deja el programa donde lo busca su servicio, y dnf remove se lo lleva', async () => {
+    const { run, check } = await session(lab({ paquetes: { instalados: [] } }))
+    expect((await run('sudo dnf install -y node_exporter')).code).toBe(0)
+    expect((await run('ls -l /usr/local/bin/node_exporter')).code).toBe(0)
+    expect((await run('sudo systemctl enable --now node_exporter')).code).toBe(0)
+    expect(check({ servicio: 'node_exporter', activo: true })).toBe(true)
+    await run('sudo systemctl stop node_exporter')
+    await run('sudo dnf remove -y node_exporter')
+    expect((await run('ls /usr/local/bin/node_exporter')).code).not.toBe(0)
+  })
+})
+
 describe('Loki, Alloy y Grafana en el simulador', () => {
   it('Alloy manda los archivos de log a Loki (si el firewall deja pasar) y logcli los consulta', async () => {
     const { run, check } = await session(lab({ archivos: { ...NOPASS, '/etc/hosts': { contenido: '127.0.0.1 localhost\n192.168.10.30 mon01\n' } } }, { archivos: { ...NOPASS, '/etc/alloy/config.alloy': { contenido: ALLOY }, '/etc/hosts': { contenido: '127.0.0.1 localhost\n192.168.10.30 mon01\n' } } }))

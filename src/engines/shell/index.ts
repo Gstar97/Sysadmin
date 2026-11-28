@@ -84,6 +84,18 @@ function installBinaries(sys: System) {
   if (!sys.vfs.exists('/usr/bin/sh')) sys.vfs.symlink('bash', '/usr/bin/sh', ROOT_CRED)
 }
 
+// Un paquete instalado (o quitado) con dnf o apt durante el ejercicio deja (o se lleva) sus programas.
+System.packageHooks.push((sys, name, what) => {
+  if (what === 'install') {
+    installBinaries(sys)
+    return
+  }
+  for (const c of sys.catalog[name]?.commands ?? []) {
+    const path = `${COMMANDS.get(c)?.path ?? '/usr/bin'}/${c}`
+    if (sys.vfs.exists(path, ROOT_CRED, false)) sys.vfs.unlink(path, ROOT_CRED)
+  }
+})
+
 /** Crea una sesión de bash a partir del estado inicial de un ejercicio. */
 export function createBashSession(input: BashStateInput = {}): Shell {
   const state = bashStateSchema.parse(input)

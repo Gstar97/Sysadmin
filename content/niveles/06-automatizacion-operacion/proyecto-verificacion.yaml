@@ -1,0 +1,45 @@
+tipo: pasos
+titulo: Verificación final antes de entregar
+descripcion: >-
+  Recorré estos pasos desde el nodo de control, con el repositorio recién clonado (no con tu copia
+  de trabajo): lo que no está en el repositorio, no existe.
+pasos:
+  - titulo: El repositorio está completo y prolijo
+    comandos:
+      - git clone git@git01.lab:ana/infra.git /tmp/infra-verificacion && cd /tmp/infra-verificacion
+      - git log --oneline | head
+      - ansible-lint
+      - grep -rn "password\|secret" --include=*.yml . | grep -v vault
+    comprobar: ansible-lint sin errores, los secretos solo en archivos cifrados con Vault y un historial con commits que dicen qué cambió.
+  - titulo: Nada cambió a mano
+    comandos:
+      - ansible-playbook site.yml --check --diff
+    comprobar: changed=0 en todos los equipos. Si algo cambia, alguien tocó a mano o el rol no es idempotente.
+  - titulo: El monitoreo ve todo
+    comandos:
+      - "curl -s mon01:9090/api/v1/targets | jq -r '.data.activeTargets[] | \"\\(.labels.instance) \\(.health)\"'"
+      - curl -s mon01:9090/api/v1/rules | jq -r '.data.groups[].rules[].name'
+      - amtool config routes test --config.file=/etc/alertmanager/alertmanager.yml severity=critical
+    comprobar: Todos los objetivos up, las reglas cargadas (equipo caído, disco que se llena, errores del servicio web, accesos fallidos) y la ruta de lo crítico al chat.
+  - titulo: Los logs de todos los equipos
+    comandos:
+      - logcli --addr=http://mon01:3100 labels host
+      - logcli --addr=http://mon01:3100 query --since=1h '{job="journal"} |= "Failed password"' --limit=5
+    comprobar: Aparecen todos los Linux y los Windows, y la búsqueda encuentra líneas de más de un equipo.
+  - titulo: El reporte se genera solo
+    comandos:
+      - systemctl list-timers reporte-estado.timer
+      - journalctl -u reporte-estado --since=-8d --no-pager | tail
+      - ls -l /var/lib/reporte-estado/
+    comprobar: El timer tiene próxima ejecución, la última terminó sin errores y el reporte de la semana pasada está guardado y llegó por correo.
+  - titulo: La alerta llega de verdad
+    comandos:
+      - ssh web01 "sudo systemctl stop node_exporter"
+      - sleep 240
+      - ssh web01 "sudo systemctl start node_exporter"
+    comprobar: Llegó el aviso de equipo caído al chat o al correo y, unos minutos después, el de resuelto.
+  - titulo: La reconstrucción, medida
+    detalle: Si ya la hiciste en la fase 7, mostrá el registro; si no, hacela ahora con un equipo.
+    comandos:
+      - time ansible-playbook site.yml --limit db01
+    comprobar: Un equipo recién instalado queda andando, monitoreado y mandando logs con un solo comando, y el tiempo está anotado en el README.txt.

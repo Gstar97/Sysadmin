@@ -1,0 +1,293 @@
+tipo: terminal
+shell: bash
+titulo: "Maqueta: la observabilidad de Ejemplo S.A., como código"
+descripcion: >-
+  Estás en admin01 (Ubuntu), el nodo de control, con Ansible y Git. En ~/infra hay un ansible.cfg
+  listo (inventario inventario.ini, roles en roles/). mon01 (192.168.10.30) tiene Prometheus y
+  Loki instalados, sin configurar; web01 (192.168.10.11) y db01 (192.168.10.21) son Rocky Linux
+  recién instalados. A los tres entrás por SSH con clave como ana, que tiene sudo sin contraseña.
+  Todo lo que configures tiene que salir del repositorio.
+estado_inicial:
+  distro: ubuntu
+  hostname: admin01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+  paquetes: { instalados: [ansible, git, jq] }
+  directorio: /home/ana/infra
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.5/24, estado: UP }
+  archivos:
+    /home/ana/.gitconfig: { dueno: ana, contenido: "[user]\n\tname = Ana Gómez\n\temail = ana@ejemplo.test\n[init]\n\tdefaultBranch = main\n" }
+    /home/ana/infra/ansible.cfg: { dueno: ana, contenido: "[defaults]\ninventory = inventario.ini\nroles_path = roles\ninterpreter_python = auto_silent\n" }
+    /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.11 web01\n192.168.10.21 db01\n192.168.10.30 mon01\n" }
+  servidores:
+    - hostname: mon01
+      ip: 192.168.10.30
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      paquetes: { instalados: [prometheus, loki, logcli] }
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.11 web01\n192.168.10.21 db01\n192.168.10.30 mon01\n" }
+    - hostname: web01
+      ip: 192.168.10.11
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.30 mon01\n" }
+    - hostname: db01
+      ip: 192.168.10.21
+      clave_conocida: si
+      usuarios: [{ nombre: ana, clave_ssh: true }]
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+        /etc/hosts: { contenido: "127.0.0.1 localhost\n192.168.10.30 mon01\n" }
+pasos:
+  - consigna: >-
+      Escribí inventario.ini con el grupo monitoreo (mon01), web (web01) y db (db01), y un grupo
+      servidores que junte web y db. Comprobá que Ansible llega a los tres y empezá el repositorio
+      de Git.
+    verificar:
+      - { archivo: /home/ana/infra/inventario.ini, contenido_incluye: "servidores:children" }
+      - { salida_contiene: "mon01 | SUCCESS" }
+      - { archivo: /home/ana/infra/.git, existe: true }
+    pistas:
+      - "[servidores:children] con web y db adentro."
+      - "ansible all -m ping, y git init."
+    solucion:
+      - |-
+        cat > inventario.ini <<'EOF'
+        [monitoreo]
+        mon01
+
+        [web]
+        web01
+
+        [db]
+        db01
+
+        [servidores:children]
+        web
+        db
+        EOF
+      - git init
+      - ansible all -m ping
+    explicacion: >-
+      Los grupos son lo que después permite decir "todos los servidores" sin listarlos: cuando se
+      sume web02, alcanza con agregarlo al grupo web y todo lo demás (los agentes, la configuración
+      de Prometheus) lo incluye solo.
+  - consigna: >-
+      Creá el rol agentes para los servidores: el repositorio de Grafana, node_exporter y Alloy
+      instalados, el config.alloy que manda el journal a mon01 (el de la lección 6.5.3), el 9100
+      abierto solo para mon01 con una regla rica, y los dos servicios habilitados. Un handler
+      reinicia Alloy si cambia su configuración. Aplicalo con site.yml y corrélo dos veces: la
+      segunda no tiene que cambiar nada.
+    verificar:
+      - { en: web01, verificar: { servicio: node_exporter, activo: true, habilitado: true } }
+      - { en: db01, verificar: { servicio: alloy, activo: true, habilitado: true } }
+      - { en: db01, verificar: { firewall_permite: 9100/tcp, desde: 192.168.10.30 } }
+      - { en: db01, verificar: { firewall_permite: 9100/tcp, desde: 203.0.113.10, permite: false } }
+      - { salida_regex: "db01\\s+: ok=\\d+\\s+changed=0" }
+    pistas:
+      - "ansible-galaxy role init roles/agentes crea la estructura; los archivos fijos van en roles/agentes/files/."
+      - "El repositorio de Grafana es un archivo /etc/yum.repos.d/grafana.repo: copialo con ansible.builtin.copy antes de instalar alloy."
+      - "ansible.posix.firewalld con rich_rule: 'rule family=\"ipv4\" source address=\"192.168.10.30\" port port=\"9100\" protocol=\"tcp\" accept', permanent e immediate."
+    solucion:
+      - ansible-galaxy role init roles/agentes
+      - |-
+        cat > roles/agentes/files/grafana.repo <<'EOF'
+        [grafana]
+        name=grafana
+        baseurl=https://rpm.grafana.com
+        repo_gpgcheck=1
+        enabled=1
+        gpgcheck=1
+        gpgkey=https://rpm.grafana.com/gpg.key
+        EOF
+      - |-
+        cat > roles/agentes/files/config.alloy <<'EOF'
+        loki.relabel "journal" {
+          forward_to = []
+
+          rule {
+            source_labels = ["__journal__systemd_unit"]
+            target_label  = "unit"
+          }
+        }
+
+        loki.source.journal "sistema" {
+          forward_to    = [loki.write.mon01.receiver]
+          relabel_rules = loki.relabel.journal.rules
+          labels        = {job = "journal", host = constants.hostname}
+        }
+
+        loki.write "mon01" {
+          endpoint {
+            url = "http://mon01:3100/loki/api/v1/push"
+          }
+        }
+        EOF
+      - |-
+        cat > roles/agentes/tasks/main.yml <<'EOF'
+        ---
+        - name: Repositorio de Grafana
+          ansible.builtin.copy:
+            src: grafana.repo
+            dest: /etc/yum.repos.d/grafana.repo
+            mode: "0644"
+
+        - name: node_exporter y Alloy
+          ansible.builtin.dnf:
+            name: [node_exporter, alloy]
+            state: present
+
+        - name: Configuración de Alloy
+          ansible.builtin.copy:
+            src: config.alloy
+            dest: /etc/alloy/config.alloy
+            mode: "0644"
+          notify: Reiniciar alloy
+
+        - name: El 9100 solo para mon01
+          ansible.posix.firewalld:
+            rich_rule: 'rule family="ipv4" source address="192.168.10.30" port port="9100" protocol="tcp" accept'
+            permanent: true
+            immediate: true
+            state: enabled
+
+        - name: Servicios habilitados y andando
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            state: started
+            enabled: true
+          loop: [node_exporter, alloy]
+        EOF
+      - |-
+        cat > roles/agentes/handlers/main.yml <<'EOF'
+        ---
+        - name: Reiniciar alloy
+          ansible.builtin.systemd_service:
+            name: alloy
+            state: restarted
+        EOF
+      - |-
+        cat > site.yml <<'EOF'
+        ---
+        - name: Agentes en los servidores
+          hosts: servidores
+          become: true
+          roles:
+            - agentes
+        EOF
+      - ansible-playbook site.yml
+      - ansible-playbook site.yml
+    explicacion: >-
+      La segunda corrida con changed=0 es la prueba de que el rol es idempotente: describe cómo
+      tiene que quedar el servidor, no una lista de pasos. Si mañana alguien cambia algo a mano,
+      la próxima corrida lo devuelve a lo que dice el repositorio.
+  - consigna: >-
+      Creá el rol monitoreo para mon01: prometheus.yml armado con una plantilla que tome los
+      objetivos del grupo servidores del inventario, Loki andando, el 3100 abierto para la red del
+      laboratorio y los dos servicios habilitados. Sumalo a site.yml, aplicalo y comprobá que
+      Prometheus ve los dos servidores y Loki recibe sus logs.
+    verificar:
+      - { en: mon01, verificar: { prometheus_objetivo: "web01:9100", estado: up } }
+      - { en: mon01, verificar: { prometheus_objetivo: "db01:9100", estado: up } }
+      - { en: mon01, verificar: { loki_lineas: '{host="db01", job="journal"}' } }
+      - { archivo: /home/ana/infra/roles/monitoreo/templates/prometheus.yml.j2, contenido_incluye: "groups" }
+    pistas:
+      - "En la plantilla: {% for h in groups['servidores'] %} y una línea con \"{{ h }}:9100\" por servidor."
+      - "ansible.builtin.template con notify a un handler que reinicie prometheus."
+      - "La regla rica del 3100: source address=\"192.168.10.0/24\"."
+    solucion:
+      - ansible-galaxy role init roles/monitoreo
+      - |-
+        cat > roles/monitoreo/templates/prometheus.yml.j2 <<'EOF'
+        # Lo genera Ansible (rol monitoreo): los cambios se hacen en el repositorio.
+        global:
+          scrape_interval: 15s
+          evaluation_interval: 15s
+
+        scrape_configs:
+          - job_name: "prometheus"
+            static_configs:
+              - targets: ["localhost:9090"]
+
+          - job_name: "node"
+            static_configs:
+              - targets:
+        {% for h in groups['servidores'] %}
+                  - "{{ h }}:9100"
+        {% endfor %}
+        EOF
+      - |-
+        cat > roles/monitoreo/tasks/main.yml <<'EOF'
+        ---
+        - name: Configuración de Prometheus
+          ansible.builtin.template:
+            src: prometheus.yml.j2
+            dest: /etc/prometheus/prometheus.yml
+            mode: "0644"
+          notify: Reiniciar prometheus
+
+        - name: Loki solo para la red del laboratorio
+          ansible.posix.firewalld:
+            rich_rule: 'rule family="ipv4" source address="192.168.10.0/24" port port="3100" protocol="tcp" accept'
+            permanent: true
+            immediate: true
+            state: enabled
+
+        - name: Prometheus y Loki habilitados y andando
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+            state: started
+            enabled: true
+          loop: [prometheus, loki]
+        EOF
+      - |-
+        cat > roles/monitoreo/handlers/main.yml <<'EOF'
+        ---
+        - name: Reiniciar prometheus
+          ansible.builtin.systemd_service:
+            name: prometheus
+            state: restarted
+        EOF
+      - |-
+        cat >> site.yml <<'EOF'
+
+        - name: Monitoreo
+          hosts: monitoreo
+          become: true
+          roles:
+            - monitoreo
+        EOF
+      - ansible-playbook site.yml
+      - ssh mon01 "curl -s localhost:9090/api/v1/targets" | jq -r '.data.activeTargets[] | "\(.labels.instance) \(.health)"'
+    explicacion: >-
+      La configuración de Prometheus ya no se edita a mano: sale del inventario. Sumar un servidor
+      es agregar una línea a inventario.ini y correr el playbook; el agente se instala y el
+      servidor aparece en el monitoreo en la misma corrida.
+  - consigna: >-
+      Guardá todo en Git. Después, la prueba de fuego: simulá que db01 se reinstaló (desinstalá
+      Alloy y node_exporter y sacá la regla del firewall a mano) y dejalo como estaba con un solo
+      comando, solo para db01.
+    verificar:
+      - { comando_usado: "git commit" }
+      - { comando_usado: "--limit db01" }
+      - { en: db01, verificar: { servicio: alloy, activo: true } }
+      - { en: mon01, verificar: { prometheus_objetivo: "db01:9100", estado: up } }
+    pistas:
+      - "git add . y git commit -m \"...\"."
+      - "ssh db01 \"sudo dnf remove -y alloy node_exporter && sudo firewall-cmd --permanent --remove-rich-rule='...' && sudo firewall-cmd --reload\""
+      - "ansible-playbook site.yml --limit db01"
+    solucion:
+      - git add . && git commit -m "Agentes y monitoreo como código"
+      - ssh db01 "sudo dnf remove -y alloy node_exporter && sudo firewall-cmd --permanent --remove-rich-rule='rule family=\"ipv4\" source address=\"192.168.10.30\" port port=\"9100\" protocol=\"tcp\" accept' && sudo firewall-cmd --reload"
+      - ansible-playbook site.yml --limit db01
+      - git log --oneline
+    explicacion: >-
+      Esa es la idea de infraestructura como código: un servidor nuevo (o uno que hubo que
+      reinstalar) queda igual al anterior en minutos, sin acordarse de nada. En el proyecto real la
+      prueba es más grande: todo el entorno desde cero, con el reloj corriendo.
