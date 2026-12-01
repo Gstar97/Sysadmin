@@ -1,0 +1,49 @@
+tipo: diagrama
+titulo: Volúmenes y redes
+puntos:
+  - id: volumen
+    titulo: Volumen con nombre
+    area: { x: 4.7, y: 15.9, ancho: 19.8, alto: 15.9 }
+    texto: >-
+      Docker lo crea en /var/lib/docker/volumes/NOMBRE/_data y lo monta en el contenedor. Sobrevive a
+      docker rm: el contenedor nuevo, con el mismo -v, encuentra los datos. Si el volumen está vacío
+      la primera vez, Docker le copia lo que la imagen tenía en esa ruta. Es lo que se usa para los
+      datos de una aplicación.
+  - id: bind
+    titulo: Carpeta del equipo
+    area: { x: 26.7, y: 15.9, ancho: 19.8, alto: 15.9 }
+    texto: >-
+      Con una ruta (empieza con / o ./) se monta una carpeta del equipo tal cual: lo que cambiás
+      afuera se ve adentro al instante. Sirve para configuraciones y sitios que editás vos. Con :ro
+      el contenedor no puede escribir. Ojo con los permisos: el contenedor escribe con su usuario
+      (un UID que en el equipo puede ser de otro).
+  - id: capa
+    titulo: Sin volumen
+    area: { x: 33.7, y: 40.9, ancho: 13.9, alto: 16.8 }
+    texto: >-
+      Lo que el contenedor escribe fuera de un volumen queda en su capa de escritura y se pierde al
+      borrarlo, que es lo que pasa en cada actualización. Además, si la imagen declara VOLUME (como
+      postgres), Docker crea un volumen anónimo con un nombre al azar: los datos no se pierden del
+      disco, pero el contenedor nuevo usa otro volumen vacío.
+  - id: bridge
+    titulo: La red por defecto
+    area: { x: 53, y: 16.4, ancho: 20.5, alto: 23.6 }
+    texto: >-
+      Sin --network, el contenedor va a la red bridge (docker0, 172.17.0.0/16). Ahí no hay DNS entre
+      contenedores: solo se llega por IP, y la IP cambia cada vez que se recrea. Sirve para un
+      contenedor suelto, no para varios que tienen que hablar entre sí.
+  - id: propia
+    titulo: Una red propia
+    area: { x: 75.3, y: 16.4, ancho: 20.5, alto: 23.6 }
+    texto: >-
+      docker network create tienda arma otra red (172.18.0.0/16 o la que siga) con DNS interno:
+      cada contenedor encuentra a los demás por su nombre (y por sus alias). Contenedores de redes
+      distintas no se ven, así que también separa: el proxy y la app en una, la app y la base en
+      otra.
+  - id: afuera
+    titulo: Desde afuera
+    area: { x: 55.4, y: 42.7, ancho: 42.8, alto: 16 }
+    texto: >-
+      Desde otros equipos solo se llega a lo publicado con -p, y Docker lo abre sin pasar por
+      firewalld ni ufw. La base de datos no necesita -p: la app la alcanza por la red propia, y desde
+      afuera no existe.

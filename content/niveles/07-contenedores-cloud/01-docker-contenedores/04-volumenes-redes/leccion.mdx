@@ -1,0 +1,111 @@
+---
+id: n7-m1-l4
+titulo: Volúmenes y redes
+minutos: 150
+objetivos:
+  - Persistir datos con volúmenes con nombre y montar carpetas del equipo, y saber qué pasa con los volúmenes anónimos.
+  - Respaldar los datos de un contenedor (con la herramienta de la base y empaquetando un volumen).
+  - Conectar contenedores con redes definidas por el usuario y su DNS interno, sin exponer lo que no hace falta.
+glosario: [volumen-docker, bind-mount, volumen-anonimo, red-docker]
+verificado: 2026-12
+---
+
+import dr from './datos-redes.svg?raw'
+import drDatos from './datos-redes.yaml'
+import ejVolumenes from './ej-volumenes.yaml'
+import ejRedes from './ej-redes.yaml'
+
+Un contenedor es descartable: actualizarlo es borrarlo y crear otro con la imagen nueva. Eso está muy bien para la aplicación, y es un desastre para sus datos. Una base de datos, los archivos que suben los usuarios, los certificados: todo eso tiene que vivir **afuera** del contenedor. Y una aplicación de verdad son varios contenedores (la web, la base, un proxy) que tienen que encontrarse entre sí sin quedar expuestos a toda la red. Las dos cosas se resuelven con **volúmenes** y **redes**.
+
+<AntesDeEmpezar>
+- Uso básico de Docker (lección 7.1.2).
+- Montajes en Linux (lección 1.4.4) y respaldos de bases de datos (lección 4.3.4).
+- Direcciones IPv4 y DNS (lecciones 2.2.1 y 2.3.3).
+</AntesDeEmpezar>
+
+<DiagramaInteractivo datos={drDatos} svg={dr} alt="A la izquierda, los datos: un volumen con nombre guardado en /var/lib/docker/volumes/pgdata/_data y montado por el contenedor db en /var/lib/postgresql; una carpeta del equipo, /srv/sitio, montada por el contenedor web en /usr/share/nginx/html de solo lectura; y un contenedor sin volumen que escribe en su capa y lo pierde con docker rm. A la derecha, las redes: la red bridge por defecto (172.17.0.0/16, docker0) sin DNS, donde solo se llega por IP; una red propia creada con docker network create donde web llega a db por nombre; y desde afuera solo se alcanza lo publicado con -p, que no pasa por firewalld. Abajo, qué usar en cada caso y cómo respaldar." />
+
+## Volúmenes
+
+Hay tres formas de darle a un contenedor un lugar donde escribir que no sea su capa:
+
+| Tipo | Cómo | Para qué |
+| --- | --- | --- |
+| Volumen con nombre | `-v pgdata:/var/lib/postgresql` | Datos de la aplicación: Docker lo crea y lo administra |
+| Carpeta del equipo | `-v /srv/sitio:/usr/share/nginx/html:ro` | Archivos que editás vos: configuraciones, un sitio |
+| tmpfs | `--tmpfs /tmp` | Temporales en memoria, que no tienen que tocar el disco |
+
+La diferencia entre las dos primeras está en lo que va antes de los dos puntos: un nombre es un volumen; una ruta (empieza con `/` o `./`) es una carpeta del equipo. `--mount type=volume,src=pgdata,dst=/var/lib/postgresql` hace lo mismo con una sintaxis más larga y explícita.
+
+Los comandos de los volúmenes: `docker volume create`, `ls`, `inspect` (dice dónde está en el disco), `rm` (no deja si un contenedor lo usa) y `prune` (borra los que no usa nadie: con cuidado).
+
+### La trampa de los volúmenes anónimos
+
+Muchas imágenes de bases de datos declaran en su Dockerfile `VOLUME /var/lib/postgresql`. Si corrés `docker run postgres:18` **sin** `-v`, Docker igual crea un volumen, pero **anónimo**: con un nombre de 64 caracteres al azar. Los datos van a parar ahí y parece que todo anda bien. Hasta que se actualiza el contenedor: el nuevo crea **otro** volumen anónimo, vacío, y la base arranca sin datos. Los datos viejos siguen en el disco, en un volumen que ya nadie usa (`docker volume ls -f dangling=true`), y se pueden recuperar montándolo a mano. Es el caso real de este módulo.
+
+También importa **dónde** se monta: desde PostgreSQL 18, la imagen oficial espera el volumen en `/var/lib/postgresql` (antes era `/var/lib/postgresql/data`). Un volumen en la ruta vieja hace que la base se niegue a arrancar con un mensaje largo que explica el cambio.
+
+### Respaldos
+
+Un volumen sobrevive a `docker rm`, no a un disco roto ni a un `docker volume rm` por error. Se respalda como cualquier dato:
+
+- **Una base de datos**, con su herramienta, que da una copia consistente aunque esté en uso: `docker exec db pg_dump -U postgres tienda > tienda.sql`.
+- **Un volumen con archivos**, con un contenedor temporal que lo monta y lo empaqueta en una carpeta del equipo:
+
+```bash
+docker run --rm -v archivos:/datos:ro -v "$PWD":/respaldo alpine:3.24 tar czf /respaldo/archivos.tgz -C /datos .
+```
+
+<Terminal ejercicio={ejVolumenes} />
+
+## Redes
+
+Cada contenedor tiene su IP en una red de Docker. Sin decir nada, va a la red **bridge** por defecto (la de la placa `docker0`, 172.17.0.0/16), donde los contenedores no se conocen por nombre. Para una aplicación de varios contenedores se crea una **red propia**:
+
+```bash
+docker network create tienda
+docker run -d --name db  --network tienda -e POSTGRES_PASSWORD=secreto postgres:18
+docker run -d --name web --network tienda -p 8000:8000 -e DATABASE_URL=postgresql://postgres:secreto@db:5432/postgres tienda:1.0
+```
+
+En una red propia hay **DNS interno**: web encuentra a db por su nombre (cada contenedor tiene como DNS a 127.0.0.11, que responde Docker). La IP puede cambiar cada vez que se recrea un contenedor; el nombre, no.
+
+Las redes también separan: contenedores de redes distintas no se ven. Un contenedor puede estar en varias (`docker network connect red contenedor`), y así el proxy ve la app pero no la base. Y lo único que se ve desde **otros equipos** es lo publicado con `-p`: la base no necesita publicar nada.
+
+Dos opciones más para casos puntuales: `--network host` (el contenedor usa la red del equipo directamente, sin aislamiento ni -p) y `--network none` (sin red).
+
+<Terminal ejercicio={ejRedes} />
+
+<EnSimple>
+Lo que un contenedor tiene que conservar va en un volumen (para los datos de la aplicación) o en una carpeta del equipo montada (para lo que editás vos); lo que escribe en cualquier otro lado se pierde al recrearlo. Ojo con las imágenes que crean volúmenes anónimos solos: si no les decís cuál usar, cada contenedor nuevo arranca con uno vacío. Las bases se respaldan con su herramienta. Para que varios contenedores se hablen, se los pone en una red propia y se encuentran por nombre; desde afuera solo se ve lo que publicás con -p.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Base de datos sin -v">
+    Funciona con un volumen anónimo hasta la primera actualización, cuando el contenedor nuevo arranca con otro vacío. Siempre un volumen con nombre, y comprobarlo con docker inspect.
+  </ErrorComun>
+  <ErrorComun titulo="Montar el volumen en la ruta equivocada">
+    Si la imagen guarda en otro lado (como PostgreSQL 18, en /var/lib/postgresql), el volumen queda vacío y los datos en la capa del contenedor. Leer la documentación de la imagen.
+  </ErrorComun>
+  <ErrorComun titulo="docker volume prune sin mirar">
+    Borra todos los volúmenes que no usa ningún contenedor, incluidos los de una base que justo estaba parada. Primero docker volume ls -f dangling=true.
+  </ErrorComun>
+  <ErrorComun titulo="Conectar contenedores por IP">
+    La IP cambia al recrear el contenedor. En una red propia se usa el nombre.
+  </ErrorComun>
+  <ErrorComun titulo="Publicar el puerto de la base">
+    -p 5432:5432 la deja abierta a la red, aunque firewalld diga otra cosa. Si solo la usa otro contenedor, alcanza con la red propia.
+  </ErrorComun>
+  <ErrorComun titulo="Permisos en las carpetas montadas">
+    El contenedor escribe con su usuario (postgres es el UID 999, nginx el 101): en el equipo ese número puede no tener permiso, o ser de otra cuenta. chown con el UID que usa la imagen.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- Volumen con nombre (-v nombre:/ruta) para los datos; carpeta del equipo (-v /ruta:/ruta:ro) para lo que se edita afuera; --tmpfs para temporales.
+- Sin -v, una imagen con VOLUME crea un volumen anónimo por contenedor: al recrearlo, los datos quedan en un volumen huérfano.
+- PostgreSQL 18 espera el volumen en /var/lib/postgresql.
+- Respaldos: pg_dump desde docker exec; volúmenes con un contenedor temporal y tar.
+- Red propia (docker network create) con DNS por nombre; la red por defecto no lo tiene. docker network connect suma un contenedor a otra red.
+- Desde afuera solo se ve lo publicado con -p.
+</Resumen>

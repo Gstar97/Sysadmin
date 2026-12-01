@@ -1,0 +1,73 @@
+tipo: terminal
+shell: bash
+titulo: Contenedores que se encuentran por nombre
+descripcion: >-
+  srv01 tiene Docker con postgres:18 y alpine:3.24 bajadas, y un contenedor herramientas (alpine)
+  ya corriendo en la red por defecto. Ana está en el grupo docker.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  docker:
+    grupo: [ana]
+    imagenes: [postgres:18, alpine:3.24]
+    contenedores:
+      - { nombre: herramientas, imagen: "alpine:3.24", comando: [sleep, infinity] }
+pasos:
+  - consigna: >-
+      Creá una red llamada tienda y arrancá en ella un contenedor db con postgres:18 (contraseña
+      secreto, base tienda), sin publicar ningún puerto.
+    verificar:
+      - { docker_red: tienda, contenedores: [db] }
+      - { docker_contenedor: db, estado: running, red: tienda }
+    pistas:
+      - "docker network create tienda"
+      - "docker run -d --name db --network tienda -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda postgres:18"
+    solucion:
+      - docker network create tienda
+      - docker run -d --name db --network tienda -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda postgres:18
+      - sleep 5
+    explicacion: >-
+      La red nueva tiene su propio rango (172.18.0.0/16) y su DNS. Sin -p, la base no se ve desde
+      afuera del equipo: no hace falta, porque quien la usa va a estar en la misma red.
+  - consigna: >-
+      Conectate a la base con un contenedor temporal de postgres:18 que corra psql -h db, primero sin
+      --network y después en la red tienda. La contraseña va en la variable PGPASSWORD.
+    verificar:
+      - { comando_usado: "--network tienda" }
+      - { salida_contiene: "(1 row)" }
+    pistas:
+      - "docker run --rm -e PGPASSWORD=secreto postgres:18 psql -h db -U postgres -d tienda -c 'SELECT 1'"
+      - "Lo mismo con --network tienda después de docker run."
+    solucion:
+      - docker run --rm -e PGPASSWORD=secreto postgres:18 psql -h db -U postgres -d tienda -c 'SELECT 1'
+      - docker run --rm --network tienda -e PGPASSWORD=secreto postgres:18 psql -h db -U postgres -d tienda -c 'SELECT 1'
+    explicacion: >-
+      En la red por defecto el nombre db no existe ("could not translate host name"); en la red
+      tienda, el DNS interno de Docker (127.0.0.11 adentro de cada contenedor) lo resuelve a la IP
+      de la base. Por eso las aplicaciones se configuran con el nombre del contenedor
+      (postgresql://...@db:5432/tienda) y no con una IP que cambia al recrearlo.
+  - consigna: >-
+      El contenedor herramientas ya estaba corriendo en la red por defecto. Conectalo también a la red
+      tienda sin recrearlo y comprobá que ahora resuelve db.
+    verificar:
+      - { docker_red: tienda, contenedores: [db, herramientas] }
+      - { salida_contiene: "db" }
+    pistas:
+      - "docker network connect tienda herramientas"
+      - "docker exec herramientas getent hosts db"
+    solucion:
+      - docker exec herramientas getent hosts db
+      - docker network connect tienda herramientas
+      - docker exec herramientas getent hosts db
+    explicacion: >-
+      Un contenedor puede estar en varias redes a la vez (una placa por red). Así se separan las
+      cosas: el proxy en una red con la app, la app también en otra con la base, y el proxy no ve la
+      base. docker network inspect tienda muestra quién está conectado y con qué IP.

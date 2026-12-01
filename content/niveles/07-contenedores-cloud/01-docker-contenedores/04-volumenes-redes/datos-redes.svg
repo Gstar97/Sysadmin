@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" font-family="system-ui, sans-serif" font-size="12">
+  <defs>
+    <marker id="dr-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+  </defs>
+  <text x="430" y="22" text-anchor="middle" font-weight="700" font-size="12.5" fill="currentColor">Dónde quedan los datos y cómo se encuentran los contenedores</text>
+  <g stroke="currentColor" stroke-width="1.1">
+    <rect x="20" y="40" width="400" height="230" rx="8" fill="var(--surface-2, #f1f3f6)"/>
+    <rect x="40" y="70" width="170" height="70" rx="6" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="230" y="70" width="170" height="70" rx="6" fill="var(--surface, #fff)"/>
+    <rect x="40" y="180" width="110" height="74" rx="6" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="165" y="180" width="110" height="74" rx="6" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="290" y="180" width="110" height="74" rx="6" fill="var(--warn-soft, #fbf0d0)"/>
+    <rect x="440" y="40" width="400" height="230" rx="8" fill="var(--surface-2, #f1f3f6)"/>
+    <rect x="456" y="72" width="176" height="104" rx="6" fill="var(--surface, #fff)"/>
+    <rect x="648" y="72" width="176" height="104" rx="6" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="456" y="188" width="368" height="70" rx="6" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="20" y="284" width="820" height="144" rx="8" fill="var(--surface, #fff)"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.2" fill="none" marker-end="url(#dr-ar)">
+    <path d="M95 178 L110 142"/>
+    <path d="M220 178 L300 142"/>
+    <path d="M702 126 L778 126"/>
+  </g>
+  <g fill="currentColor" text-anchor="middle">
+    <text x="220" y="60" font-weight="700">Los datos</text>
+    <g font-size="11">
+      <text x="125" y="90" font-weight="700">volumen con nombre</text>
+      <text x="125" y="108" font-family="ui-monospace, monospace" font-size="10">/var/lib/docker/</text>
+      <text x="125" y="122" font-family="ui-monospace, monospace" font-size="10">volumes/pgdata/_data</text>
+      <text x="315" y="90" font-weight="700">carpeta del equipo</text>
+      <text x="315" y="108" font-family="ui-monospace, monospace" font-size="10">/srv/sitio</text>
+      <text x="315" y="124">(bind mount)</text>
+      <text x="95" y="200" font-weight="700">db</text>
+      <text x="95" y="216" font-size="10">-v pgdata:</text>
+      <text x="95" y="230" font-size="10">/var/lib/</text>
+      <text x="95" y="244" font-size="10">postgresql</text>
+      <text x="220" y="200" font-weight="700">web</text>
+      <text x="220" y="216" font-size="10">-v /srv/sitio:</text>
+      <text x="220" y="230" font-size="10">/usr/share/nginx/</text>
+      <text x="220" y="244" font-size="10">html:ro</text>
+      <text x="345" y="200" font-weight="700">sin volumen</text>
+      <text x="345" y="216" font-size="10">escribe en su capa:</text>
+      <text x="345" y="230" font-size="10">se pierde con</text>
+      <text x="345" y="244" font-size="10">docker rm</text>
+    </g>
+    <text x="640" y="60" font-weight="700">Las redes</text>
+    <g font-size="11">
+      <text x="544" y="90" font-weight="700">red bridge (por defecto)</text>
+      <text x="544" y="108">172.17.0.0/16, docker0</text>
+      <text x="544" y="126">sin DNS: solo por IP</text>
+      <text x="544" y="148">la IP cambia al recrear</text>
+      <text x="544" y="164">el contenedor</text>
+      <text x="736" y="90" font-weight="700">red propia (tienda)</text>
+      <text x="736" y="108">docker network create</text>
+      <text x="710" y="140" font-size="10">web</text>
+      <text x="770" y="140" font-size="10">db</text>
+      <text x="736" y="160" font-size="10">web llega a "db" por nombre</text>
+      <text x="640" y="210" font-weight="700">desde afuera: solo lo publicado</text>
+      <text x="640" y="230">-p 8080:80 en el que atiende al público; la base, sin -p,</text>
+      <text x="640" y="246">solo se ve desde su red (y no pasa por firewalld)</text>
+    </g>
+    <g font-size="11" text-anchor="start">
+      <text x="36" y="306" font-weight="700">Qué usar</text>
+      <text x="36" y="328">· Datos de una aplicación (bases, archivos subidos): volumen con nombre. Docker lo crea y lo maneja; sobrevive al contenedor.</text>
+      <text x="36" y="348">· Archivos que editás vos en el equipo (configuración, un sitio estático): carpeta del equipo, con :ro si el contenedor no tiene que escribir.</text>
+      <text x="36" y="368">· Temporales que no deben tocar el disco: --tmpfs /tmp. Y ojo con VOLUME en la imagen: sin -v, Docker crea un volumen anónimo por contenedor.</text>
+      <text x="36" y="388">· Contenedores que hablan entre sí: una red propia, y cada uno encuentra al otro por su nombre (el DNS interno, 127.0.0.11).</text>
+      <text x="36" y="408">· Respaldo: de la base, con su herramienta (pg_dump); de un volumen, un contenedor temporal que lo monta y lo empaqueta con tar.</text>
+    </g>
+  </g>
+</svg>

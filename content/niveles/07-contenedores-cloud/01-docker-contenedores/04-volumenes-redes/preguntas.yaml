@@ -1,0 +1,80 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué diferencia hay entre -v pgdata:/var/lib/postgresql y -v /srv/pgdata:/var/lib/postgresql?
+  opciones:
+    - { texto: "El primero es un volumen con nombre que maneja Docker; el segundo monta una carpeta del equipo", correcta: true, explicacion: "Un nombre es un volumen; una ruta es una carpeta." }
+    - { texto: "Ninguna", explicacion: "Uno lo crea Docker en /var/lib/docker/volumes; el otro es la carpeta que diste." }
+    - { texto: "El primero es de solo lectura", explicacion: "Solo lectura se pide con :ro." }
+    - { texto: "El segundo se borra con el contenedor", explicacion: "Ninguno de los dos se borra con docker rm." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: Dos contenedores en la red bridge por defecto no se encuentran por nombre. ¿Qué hay que hacer?
+  opciones:
+    - { texto: "Crear una red propia y conectarlos a ella: ahí hay DNS interno", correcta: true, explicacion: "La red por defecto no resuelve nombres." }
+    - { texto: "Publicar los puertos con -p", explicacion: "Eso es para llegar desde afuera." }
+    - { texto: "Agregarlos a /etc/hosts del equipo", explicacion: "Los contenedores no usan ese archivo." }
+    - { texto: "Usar las IP", explicacion: "Cambian al recrear los contenedores." }
+- id: p03
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: Después de actualizar el contenedor de la base, la aplicación no encuentra sus datos. ¿Qué muestra esto?
+  salida: |
+    $ docker volume ls
+    DRIVER    VOLUME NAME
+    local     3f9c1a7e2b6d4c8e9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f
+    local     8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b
+    $ docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' db
+    8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b
+  opciones:
+    - { texto: "La base usaba un volumen anónimo: el contenedor nuevo creó otro vacío y los datos quedaron en el primero, que se puede montar para recuperarlos", correcta: true, explicacion: "Faltaba -v con un nombre." }
+    - { texto: "Los datos se borraron con docker rm", explicacion: "docker rm sin -v no borra volúmenes." }
+    - { texto: "Hay que reiniciar Docker", explicacion: "No cambia qué volumen usa." }
+    - { texto: "El volumen está corrupto", explicacion: "Es otro volumen, vacío." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Cuál es la forma correcta de respaldar una base PostgreSQL que corre en un contenedor?
+  opciones:
+    - { texto: "docker exec db pg_dump -U postgres tienda > tienda.sql", correcta: true, explicacion: "La herramienta de la base da una copia consistente." }
+    - { texto: "Copiar la carpeta del volumen con la base andando", explicacion: "Puede quedar un respaldo inconsistente." }
+    - { texto: "docker commit db", explicacion: "Los datos están en el volumen, no en la imagen." }
+    - { texto: "No hace falta: el volumen ya es un respaldo", explicacion: "El volumen está en el mismo disco." }
+- id: p05
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Cómo hacés que un proxy vea la aplicación pero no la base de datos?
+  opciones:
+    - { texto: "Dos redes: el proxy y la app en una, la app y la base en otra (la app conectada a las dos)", correcta: true, explicacion: "Contenedores de redes distintas no se ven." }
+    - { texto: "Publicar la base solo en 127.0.0.1", explicacion: "Eso la oculta de otros equipos, no del proxy." }
+    - { texto: "Ponerle contraseña a la base", explicacion: "Necesario, pero no la oculta." }
+    - { texto: "Usar --network host", explicacion: "Todos ven todo." }
+- id: p06
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué es cierto sobre un volumen con nombre? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "Sobrevive a docker rm del contenedor", correcta: true, explicacion: "Se borra aparte (docker volume rm)." }
+    - { texto: "Se guarda en /var/lib/docker/volumes/NOMBRE/_data", correcta: true, explicacion: "docker volume inspect lo dice." }
+    - { texto: "Si está vacío, Docker le copia lo que la imagen tenía en esa ruta", correcta: true, explicacion: "Solo la primera vez." }
+    - { texto: "Se respalda solo", explicacion: "Hay que respaldarlo como cualquier dato." }
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 3
+  enunciado: Una base PostgreSQL 18 no arranca y docker logs dice que hay datos en /var/lib/postgresql/data "(unused mount/volume)". ¿Qué pasó?
+  opciones:
+    - { texto: "El volumen está montado en la ruta de las versiones viejas; en la 18 va en /var/lib/postgresql", correcta: true, explicacion: "La imagen 18 cambió dónde guarda los datos." }
+    - { texto: "Falta POSTGRES_PASSWORD", explicacion: "Ese es otro mensaje." }
+    - { texto: "El disco está lleno", explicacion: "No es lo que dice el mensaje." }
+    - { texto: "El volumen tiene permisos de solo lectura", explicacion: "No." }
+- id: p08
+  tipo: completar_comando
+  dificultad: 2
+  enunciado: Completá el comando que conecta el contenedor herramientas, que ya está corriendo, a la red tienda.
+  prompt: "ana@srv01:~$"
+  aceptadas:
+    - "docker network connect tienda herramientas"
+  explicacion: Primero la red, después el contenedor. Para sacarlo, docker network disconnect.

@@ -1,0 +1,100 @@
+tipo: terminal
+shell: bash
+titulo: Que los datos sobrevivan al contenedor
+descripcion: >-
+  srv01 (Rocky Linux 10) tiene Docker y las imágenes postgres:18 y nginx:1.31 ya bajadas. Ana está
+  en el grupo docker.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  docker:
+    grupo: [ana]
+    imagenes: [postgres:18, nginx:1.31]
+pasos:
+  - consigna: >-
+      Creá un volumen llamado pgdata y arrancá un contenedor db con postgres:18 (contraseña y base
+      tienda por variables) que lo monte en /var/lib/postgresql. Cuando esté listo, creá una tabla
+      clientes con dos filas.
+    verificar:
+      - { docker_volumen: pgdata }
+      - { docker_contenedor: db, estado: running, monta_volumen: "pgdata:/var/lib/postgresql" }
+      - { salida_contiene: "INSERT 0 2" }
+    pistas:
+      - "docker volume create pgdata"
+      - "docker run -d --name db -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda -v pgdata:/var/lib/postgresql postgres:18"
+      - "sleep 5 y después docker exec db psql -U postgres -d tienda -c \"CREATE TABLE clientes (id int, nombre text); INSERT INTO clientes VALUES (1,'Ana'),(2,'Luis');\""
+    solucion:
+      - docker volume create pgdata
+      - docker run -d --name db -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda -v pgdata:/var/lib/postgresql postgres:18
+      - sleep 5
+      - docker exec db psql -U postgres -d tienda -c "CREATE TABLE clientes (id int, nombre text); INSERT INTO clientes VALUES (1,'Ana'),(2,'Luis');"
+    explicacion: >-
+      Desde la versión 18, la imagen oficial de PostgreSQL guarda los datos en
+      /var/lib/postgresql/18/docker y espera el volumen en /var/lib/postgresql (en las versiones
+      anteriores era /var/lib/postgresql/data). Montar el volumen en el lugar equivocado es el error
+      que más datos pierde.
+  - consigna: >-
+      Simulá una actualización: borrá el contenedor db y creá otro igual con el mismo volumen.
+      Contá las filas de clientes. Después mirá dónde guarda Docker el volumen en el equipo.
+    verificar:
+      - { comando_usado: "docker (container )?rm" }
+      - { comando_usado: "docker volume inspect" }
+      - { salida_contiene: "/var/lib/docker/volumes/pgdata/_data" }
+    pistas:
+      - "docker rm -f db y el mismo docker run del paso anterior."
+      - "docker exec db psql -U postgres -d tienda -tAc \"SELECT count(*) FROM clientes\""
+      - "docker volume inspect pgdata muestra el Mountpoint."
+    solucion:
+      - docker rm -f db
+      - docker run -d --name db -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda -v pgdata:/var/lib/postgresql postgres:18
+      - docker exec db psql -U postgres -d tienda -tAc "SELECT count(*) FROM clientes"
+      - docker volume inspect pgdata
+    explicacion: >-
+      El contenedor nuevo encontró la base ya creada ("Skipping initialization" en docker logs) y
+      arrancó al instante con las dos filas. Los datos viven en el volumen, en el disco del equipo;
+      el contenedor es descartable.
+  - consigna: >-
+      Hacé un respaldo de la base tienda en ~/tienda.sql con pg_dump, corriéndolo adentro del
+      contenedor y guardando la salida en el equipo.
+    verificar:
+      - { archivo: /home/ana/tienda.sql, contenido_incluye: "COPY public.clientes" }
+    pistas:
+      - "docker exec db pg_dump -U postgres tienda > ~/tienda.sql: el pg_dump corre adentro y la redirección la hace tu shell, afuera."
+    solucion:
+      - docker exec db pg_dump -U postgres tienda > ~/tienda.sql
+      - grep -A3 "COPY public.clientes" ~/tienda.sql
+    explicacion: >-
+      El volumen protege de un docker rm, no de un borrado del volumen, de un disco roto ni de un
+      error en los datos. Una base se respalda con su herramienta (pg_dump, mysqldump), que deja una
+      copia consistente aunque esté en uso; copiar los archivos del volumen con la base andando
+      puede dejar un respaldo que no arranca.
+  - consigna: >-
+      Ahora un sitio estático: creá ~/sitio con un index.html que diga versión 1, arrancá un
+      contenedor web con nginx:1.31 en el 8080 que monte esa carpeta (solo lectura) en
+      /usr/share/nginx/html, y cambiá el archivo a versión 2 sin tocar el contenedor.
+    verificar:
+      - { docker_contenedor: web, estado: running, monta_carpeta: "/home/ana/sitio:/usr/share/nginx/html" }
+      - { salida_contiene: "versión 2" }
+    pistas:
+      - "mkdir ~/sitio && echo '<h1>versión 1</h1>' > ~/sitio/index.html"
+      - "docker run -d --name web -p 8080:80 -v ~/sitio:/usr/share/nginx/html:ro nginx:1.31"
+      - "echo '<h1>versión 2</h1>' > ~/sitio/index.html && curl -s localhost:8080"
+    solucion:
+      - mkdir ~/sitio && echo '<h1>versión 1</h1>' > ~/sitio/index.html
+      - docker run -d --name web -p 8080:80 -v ~/sitio:/usr/share/nginx/html:ro nginx:1.31
+      - curl -s localhost:8080
+      - echo '<h1>versión 2</h1>' > ~/sitio/index.html
+      - curl -s localhost:8080
+    explicacion: >-
+      Con una carpeta del equipo, el contenedor ve los archivos tal como están afuera: se editan con
+      las herramientas de siempre y el cambio se ve al instante. :ro impide que el contenedor los
+      modifique. Para los datos que genera la aplicación, en cambio, un volumen con nombre es más
+      prolijo: Docker lo crea, lo lista y lo borra.
