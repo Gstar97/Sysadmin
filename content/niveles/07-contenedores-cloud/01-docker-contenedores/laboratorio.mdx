@@ -1,0 +1,36 @@
+---
+titulo: Aplicación web, base de datos y proxy inverso con Compose, con imagen propia construida en varias etapas, analizada y con datos persistentes
+horas: 4
+verificacion:
+  - Resolví el laboratorio simulado completo.
+  - La imagen de la tienda se construye en dos etapas, corre como un usuario sin privilegios y Trivy no encuentra nada HIGH ni CRITICAL con arreglo.
+  - Compose levanta proxy, aplicación y base, con la base sin publicar y en una red a la que el proxy no llega.
+  - Los datos sobreviven a docker compose down y hay un respaldo diario automático.
+  - Actualizo la aplicación y vuelvo a la versión anterior cambiando solo la etiqueta, sin tocar la base.
+---
+
+import sim from './lab-tienda-sim.yaml'
+import pasos from './lab-tienda.yaml'
+
+## Objetivo
+
+Llevar una aplicación real a contenedores como se hace en una empresa: una imagen propia chica y sin vulnerabilidades conocidas, toda la aplicación descrita en un compose.yaml que va a Git, la base aislada del proxy, datos que sobreviven a cualquier recreación (y un respaldo por si no), y actualizaciones que se hacen y se deshacen cambiando una etiqueta.
+
+## Qué necesitás
+
+- La plataforma para la parte 1.
+- Para la parte 2: una VM con Rocky Linux 10 (2 CPU, 4 GB de RAM, 20 GB de disco) con salida a internet. Sirve la del laboratorio del módulo 5.1 o una nueva desde la plantilla.
+
+## Parte 1: en el laboratorio simulado
+
+<Terminal ejercicio={sim} />
+
+## Parte 2: en tu máquina virtual
+
+<PasosGuiados ejercicio={pasos} />
+
+## Para pensar
+
+1. El proxy publica el 80 y firewalld no lo tiene abierto, pero se llega igual. ¿Qué cambiarías si esa VM estuviera expuesta a internet y la tienda solo tuviera que verse desde la oficina?
+2. Si alguien consigue ejecutar comandos en el contenedor web, ¿qué puede hacer? ¿Y en el proxy? Pensalo con el usuario de cada uno y las redes a las que está conectado.
+3. ¿Qué pasaría con tu respaldo si la base pasa a la versión 19? ¿Y con el volumen?

@@ -1,0 +1,166 @@
+tipo: troubleshooting
+titulo: Se actualizó el contenedor y se perdieron los datos
+descripcion: >-
+  Incidente simulado. Un consultorio con tres sedes usa un sistema de turnos que corre con Docker en
+  srv01 (Rocky Linux 10): la aplicación en un contenedor y PostgreSQL en otro, arrancados hace un año
+  con dos docker run que dejó escritos quien lo instaló. El domingo a la noche, Diego, de soporte,
+  actualizó la base a la última versión menor siguiendo esas notas. Cada decisión suma minutos.
+inicio: n1
+nodos:
+  n1:
+    situacion: >-
+      Lunes, 08:05. La recepción llama: el sistema de turnos abre, pero la agenda está vacía y pide
+      crear el primer usuario administrador, como si estuviera recién instalado. A las 08:30 empiezan
+      a llegar pacientes.
+    evidencia:
+      - titulo: docker ps
+        contenido: |2
+            CONTAINER ID   IMAGE            COMMAND                  CREATED        STATUS        PORTS                    NAMES
+            4f2a91c0d7e3   turnos:3.2       "gunicorn --bind 0.0…"   11 months ago  Up 10 hours   0.0.0.0:80->8000/tcp     turnos
+            9b7e6d5c4a31   postgres:17.7    "docker-entrypoint.s…"   10 hours ago   Up 10 hours   5432/tcp                 db
+      - titulo: Las notas de instalación (notas.txt)
+        contenido: |2
+            Para actualizar la base:
+            docker pull postgres:17
+            docker rm -f db
+            docker run -d --name db --network turnos -e POSTGRES_PASSWORD=... postgres:17
+    opciones:
+      - texto: "Mirar dónde guarda los datos el contenedor nuevo y qué volúmenes hay en el equipo"
+        ir_a: n_volumenes
+        minutos: 5
+      - texto: Restaurar el último respaldo y seguir
+        ir_a: n_respaldo
+        minutos: 20
+      - texto: "Hacer lugar con docker volume prune y docker system prune, por si el problema es el disco"
+        ir_a: n_prune
+        minutos: 3
+  n_prune:
+    final: fracaso
+    situacion: >-
+      prune borró todos los volúmenes que no usaba ningún contenedor. Entre ellos, el volumen anónimo
+      del contenedor db viejo: el que tenía once meses de turnos, historias y pacientes. Ahora sí
+      se perdieron.
+    evidencia:
+      - titulo: docker volume prune -f
+        contenido: |2
+            Deleted Volumes:
+            a3c9e1f07b2d4c58e6f1a9b0c7d2e4f3a5b6c8d9e0f1a2b3c4d5e6f7a8b9c0d1
+            Total reclaimed space: 2.481GB
+    resumen: >-
+      Los datos no estaban perdidos: estaban en un volumen anónimo que el contenedor nuevo no usaba.
+      docker volume prune (y docker system prune --volumes) borra justamente esos. Antes de "limpiar"
+      en medio de un incidente hay que saber qué hay en cada lado; en este caso, ni siquiera había un
+      problema de disco. Lo que queda es el último respaldo, si lo hay.
+    opciones: []
+  n_respaldo:
+    situacion: >-
+      El único respaldo es un pg_dump que alguien hizo a mano hace tres semanas. Restaurarlo pierde
+      tres semanas de turnos. Y antes de pisar la base nueva conviene saber dónde quedó la vieja.
+    evidencia:
+      - titulo: ls -l /root/respaldos
+        contenido: |2
+            -rw-r--r--. 1 root root 187M Nov  9 17:12 turnos-2026-11-09.sql
+    opciones:
+      - texto: "Antes de restaurar, buscar dónde quedaron los datos del contenedor viejo"
+        ir_a: n_volumenes
+        minutos: 5
+      - texto: Restaurar igual
+        ir_a: n_respaldo
+        minutos: 25
+        consecuencia: >-
+          La agenda vuelve, pero con tres semanas de agujero: todos los turnos dados desde el 9 de
+          noviembre desaparecieron. La recepción empieza a llamar pacientes uno por uno. Y los datos
+          que faltan seguían en el disco.
+  n_volumenes:
+    situacion: >-
+      La imagen de PostgreSQL declara un VOLUME. El docker run de las notas no tiene -v, así que
+      cada contenedor recibe un volumen anónimo nuevo. Hay dos.
+    evidencia:
+      - titulo: docker inspect -f '{{range .Mounts}}{{.Name}} {{.Destination}}{{end}}' db
+        contenido: |2
+            7e0d4b2c9a1f3e5d8c6b4a2f0e9d7c5b3a1f9e8d7c6b5a4f3e2d1c0b9a8f7e6d /var/lib/postgresql/data
+      - titulo: docker volume ls -f dangling=true; sudo du -sh /var/lib/docker/volumes/*/_data
+        contenido: |2
+            DRIVER    VOLUME NAME
+            local     a3c9e1f07b2d4c58e6f1a9b0c7d2e4f3a5b6c8d9e0f1a2b3c4d5e6f7a8b9c0d1
+            2.4G    /var/lib/docker/volumes/a3c9e1f07b2d4c58e6f1a9b0c7d2e4f3a5b6c8d9e0f1a2b3c4d5e6f7a8b9c0d1/_data
+            47M     /var/lib/docker/volumes/7e0d4b2c9a1f3e5d8c6b4a2f0e9d7c5b3a1f9e8d7c6b5a4f3e2d1c0b9a8f7e6d/_data
+    opciones:
+      - texto: "Parar la aplicación para que no se escriba más en la base vacía, y comprobar el volumen viejo con un PostgreSQL temporal"
+        ir_a: n_probar
+        minutos: 8
+      - texto: Copiar los archivos del volumen viejo dentro del nuevo, con todo andando
+        ir_a: n_volumenes
+        minutos: 15
+        consecuencia: >-
+          Copiar los archivos de una base sobre otra que está corriendo deja algo que PostgreSQL no
+          puede abrir ("invalid checkpoint record"). Por suerte copiaste, no moviste: el volumen viejo
+          sigue intacto.
+  n_probar:
+    situacion: >-
+      08:22. La aplicación está parada (docker stop turnos). Un PostgreSQL temporal, con el volumen
+      viejo montado, arranca sin inicializar nada y tiene los datos. Pero entre las 07:50 y las 08:20
+      la recepción ya dio algunos turnos en la base nueva.
+    evidencia:
+      - titulo: Un PostgreSQL de prueba con el volumen viejo
+        contenido: |2
+            $ docker run -d --name db-viejo --network turnos -e POSTGRES_PASSWORD=x -v a3c9e1f0...:/var/lib/postgresql/data postgres:17.7
+            $ docker logs db-viejo | head -2
+            PostgreSQL Database directory appears to contain a database; Skipping initialization
+            $ docker exec db-viejo psql -U postgres -d turnos -tAc "SELECT count(*), max(fecha) FROM turnos"
+            48213|2026-11-30
+      - titulo: La base nueva
+        contenido: |2
+            $ docker exec db psql -U postgres -d turnos -tAc "SELECT count(*) FROM turnos"
+            7
+    opciones:
+      - texto: "Exportar los 7 turnos nuevos con pg_dump, pasar a un volumen con nombre que use el contenedor db, y cargar esos 7 a mano"
+        ir_a: n_nombrado
+        minutos: 20
+      - texto: Usar el volumen viejo tal cual con su nombre largo y olvidarse de los 7 turnos
+        ir_a: n_probar
+        minutos: 5
+        consecuencia: >-
+          Siete pacientes van a llegar con un turno que el sistema no tiene. Y la próxima actualización
+          con las mismas notas vuelve a crear un volumen anónimo: el problema queda armado.
+  n_nombrado:
+    situacion: >-
+      08:45. db corre con un volumen con nombre (pgdata) que tiene los datos de siempre más los 7
+      turnos de esta mañana; la aplicación volvió. Falta que no vuelva a pasar.
+    evidencia:
+      - titulo: Lo que se hizo
+        contenido: |2
+            docker exec db pg_dump -U postgres -d turnos --data-only -t turnos > turnos-lunes.sql   (filtrado a los 7 nuevos)
+            docker rm -f db db-viejo
+            docker volume create pgdata
+            docker run --rm -v a3c9e1f0...:/desde:ro -v pgdata:/hacia alpine:3.24 cp -a /desde/. /hacia/
+            docker run -d --name db --network turnos --restart unless-stopped -e POSTGRES_PASSWORD=... -v pgdata:/var/lib/postgresql/data postgres:17.7
+            docker exec -i db psql -U postgres -d turnos < turnos-lunes.sql
+            docker start turnos
+      - titulo: docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' db
+        contenido: |2
+            pgdata
+    opciones:
+      - texto: "Pasar todo a un compose.yaml con el volumen con nombre, respaldo diario automático y las notas corregidas"
+        ir_a: n_ok
+        minutos: 30
+      - texto: Corregir solo las notas agregando -v pgdata:/var/lib/postgresql/data
+        ir_a: n_nombrado
+        minutos: 5
+        consecuencia: >-
+          Mejor que antes, pero sigue dependiendo de que alguien copie bien un comando largo, y sigue
+          sin haber respaldos automáticos: un disco roto hoy se lleva todo igual.
+  n_ok:
+    final: exito
+    resumen: >-
+      Los datos nunca se perdieron: estaban en el volumen anónimo que creó el primer contenedor,
+      porque la imagen de PostgreSQL declara VOLUME y el docker run original no tenía -v. Al recrear
+      el contenedor, Docker le dio otro volumen vacío y la aplicación arrancó como recién instalada.
+      Lo que salvó el día fue no "limpiar" (docker volume prune los habría borrado), parar la
+      aplicación para no seguir escribiendo en la base equivocada, comprobar el volumen viejo con un
+      contenedor temporal antes de tocar nada y rescatar lo que se cargó esa mañana. Para que no
+      vuelva a pasar, la aplicación queda descrita en un compose.yaml con un volumen con nombre (que
+      además documenta cómo está armada), con respaldos automáticos con pg_dump, y cada actualización
+      empieza por un respaldo y por mirar con docker inspect dónde están los datos. Ojo con el salto
+      a PostgreSQL 18: ese ya no es cambiar la etiqueta, es una migración.
+    opciones: []

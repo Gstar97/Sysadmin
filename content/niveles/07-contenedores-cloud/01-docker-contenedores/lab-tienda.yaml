@@ -1,0 +1,98 @@
+tipo: pasos
+titulo: La tienda en contenedores en tu propia máquina virtual
+descripcion: >-
+  Vas a repetir el laboratorio con Docker de verdad, en una VM con Rocky Linux 10 (2 CPU, 4 GB de
+  RAM y 20 GB de disco alcanzan) con salida a internet. Usá la app.py, el requirements.txt y el
+  proxy/default.conf de la parte 1. Calculá unas dos horas y media.
+pasos:
+  - titulo: Docker desde su repositorio
+    detalle: >-
+      Agregá el repositorio de Docker, instalá el motor con los plugins de Buildx y Compose, arrancá
+      el servicio y sumá tu usuario al grupo docker (recordá que equivale a root). Volvé a entrar
+      para que tome el grupo.
+    comandos:
+      - sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+      - sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+      - sudo systemctl enable --now docker
+      - sudo usermod -aG docker $USER
+      - docker run --rm hello-world
+    variantes:
+      - nombre: En Ubuntu 24.04
+        detalle: "Seguí \"Install Docker Engine on Ubuntu\" de docs.docker.com: clave en /etc/apt/keyrings/docker.asc, el archivo /etc/apt/sources.list.d/docker.sources y los mismos paquetes. El servicio queda andando al instalar."
+    comprobar: docker run --rm hello-world muestra "Hello from Docker!" sin sudo, y docker compose version responde.
+  - titulo: Trivy
+    detalle: >-
+      Agregá el repositorio de Trivy de Aqua Security y instalalo. La primera vez que analiza, baja
+      su base de vulnerabilidades (unos cientos de MB).
+    archivo:
+      ruta: /etc/yum.repos.d/trivy.repo
+      contenido: |
+        [trivy]
+        name=Trivy repository
+        baseurl=https://aquasecurity.github.io/trivy-repo/rpm/releases/$basearch/
+        gpgcheck=1
+        enabled=1
+        gpgkey=https://aquasecurity.github.io/trivy-repo/rpm/public.key
+    comandos:
+      - sudo dnf install -y trivy
+      - trivy image --severity HIGH,CRITICAL nginx:1.31
+    comprobar: trivy muestra el resumen de nginx:1.31 sin errores.
+  - titulo: La imagen en dos etapas
+    detalle: >-
+      En ~/tienda, con los archivos de la aplicación: el .dockerignore y el Dockerfile de dos etapas
+      de la parte 1. Construí tienda:1.0, compará su tamaño con python:3.14 y analizala con trivy.
+    comandos:
+      - docker build -t tienda:1.0 .
+      - docker images
+      - docker history tienda:1.0
+      - trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed tienda:1.0; echo $?
+    comprobar: tienda:1.0 pesa menos de 200 MB, docker run --rm tienda:1.0 id dice uid=10001(app) y trivy termina con 0.
+    si_falla: Si el build falla en pip install, mirá que el COPY requirements.txt esté antes del RUN. Si trivy encuentra algo con arreglo, reconstruí con --pull para bajar la base actualizada.
+  - titulo: Compose con dos redes
+    detalle: >-
+      El compose.yaml de la parte 1 (proxy en frontend, web en las dos, db en backend) y el .env con
+      la contraseña. Agregá .env a .gitignore antes de cualquier commit. Levantalo y probá desde tu
+      computadora con la IP de la VM; firewalld no hace falta tocarlo para el 80 (Docker lo abre por
+      su cuenta, y eso mismo es lo que hay que tener presente).
+    comandos:
+      - docker compose up -d
+      - docker compose ps
+      - curl -s localhost
+      - docker network inspect tienda_backend -f '{{range .Containers}}{{.Name}} {{end}}'
+    comprobar: docker compose ps muestra db (healthy), web y proxy Up; el navegador de tu computadora abre http://IP-de-la-VM.
+  - titulo: Datos que sobreviven
+    detalle: >-
+      Creá la tabla pedidos con algunas filas, hacé docker compose down y up -d, y comprobá que
+      siguen. Programá un respaldo diario con cron que deje un pg_dump con fecha en ~/respaldos y
+      borre los de más de 14 días.
+    archivo:
+      ruta: ~/respaldar-tienda.sh
+      contenido: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        cd ~/tienda
+        mkdir -p ~/respaldos
+        docker compose exec -T db pg_dump -U postgres tienda | gzip > ~/respaldos/tienda-$(date +%F).sql.gz
+        find ~/respaldos -name 'tienda-*.sql.gz' -mtime +14 -delete
+    comandos:
+      - chmod +x ~/respaldar-tienda.sh && ~/respaldar-tienda.sh && ls -l ~/respaldos
+      - (crontab -l 2>/dev/null; echo '30 3 * * * /home/'$USER'/respaldar-tienda.sh') | crontab -
+    comprobar: El archivo del día está en ~/respaldos y zcat muestra el COPY public.pedidos.
+    si_falla: "-T en docker compose exec evita pedir una terminal (cron no tiene). Si el respaldo queda vacío, mirá el error de pg_dump corriéndolo a mano."
+  - titulo: Actualizar y volver atrás
+    detalle: >-
+      Cambiá algo visible en app.py, construí tienda:1.1, poné TAG=1.1 en .env y docker compose up -d.
+      Después volvé a la 1.0 cambiando TAG y repitiendo up -d. Fijate que la base no se recrea nunca.
+    comandos:
+      - docker build -t tienda:1.1 . && sed -i 's/^TAG=.*/TAG=1.1/' .env || echo 'TAG=1.1' >> .env
+      - docker compose up -d && curl -s localhost
+      - sed -i 's/^TAG=.*/TAG=1.0/' .env && docker compose up -d && curl -s localhost
+    comprobar: En cada cambio, docker compose up -d dice Recreated solo para tienda-web-1, y los pedidos siguen.
+  - titulo: Que todo vuelva solo
+    detalle: >-
+      Reiniciá la VM y comprobá que, sin hacer nada, la tienda vuelve a responder (Docker habilitado
+      y restart: unless-stopped en los tres servicios).
+    comandos:
+      - sudo reboot
+      - docker compose -f ~/tienda/compose.yaml ps
+    comprobar: Después del reinicio, los tres contenedores están Up y curl responde.
