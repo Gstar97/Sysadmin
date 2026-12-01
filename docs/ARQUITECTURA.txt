@@ -1006,6 +1006,26 @@ terminal y un ping en el diagrama dan exactamente el mismo resultado.
       en pve_vm y pve_ct, zpool, dataset, replica_pve, iscsi_destino, iscsi_sesion, ceph,
       restic_repo y rest_server (bash); cluster_win, rol_cluster, nodo_cluster e
       iscsi_conectado (PowerShell).
+    · Docker (Etapa 10a, src/engines/shell/docker*.ts y src/engines/containers): el
+      servicio con su repositorio, socket y grupo (la sesión toma los grupos nuevos al
+      volver a entrar o con newgrp); cada contenedor es un equipo liviano con los
+      programas de su imagen (catálogo en containers/images.ts) y el kernel del equipo;
+      volúmenes en /var/lib/docker/volumes (con los anónimos de VOLUME), redes con DNS,
+      puertos publicados que pasan por encima de firewalld, políticas de reinicio con
+      espera creciente, healthchecks e OOM con su mensaje en dmesg, todo con el reloj del
+      laboratorio (sleep lo hace avanzar). docker build (dockerbuild.ts) corre cada RUN en
+      un contenedor temporal y guarda la diferencia como capa, con caché, etapas,
+      .dockerignore y la salida de BuildKit; python3/pip (pytools.ts), apk y apt-get
+      dentro de contenedores con su peso en la capa. docker compose (dockercompose.ts)
+      con .env, depends_on con service_healthy, perfiles y recreación de lo que cambió.
+      Además trivy, el registro privado (registry:3, con insecure-registries en
+      daemon.json) y Podman sin root con Quadlet, systemctl --user y loginctl
+      enable-linger (podman.ts). PostgreSQL tarda unos segundos en aceptar conexiones la
+      primera vez, como en la realidad.
+    · Verificaciones nuevas de la Etapa 10a: docker_contenedor, docker_imagen,
+      docker_volumen, docker_red, podman_contenedor y quadlet_servicio. El estado inicial
+      acepta docker (instalado, con imágenes, volúmenes, redes, contenedores con datos
+      cargados y la aplicación que hace cada carpeta de build).
   - Límites honestos: si se usa un comando que el simulador no tiene, lo dice y sugiere
     practicarlo en el laboratorio real.
   - En el teléfono aparece una fila de teclas de ayuda (Tab, Ctrl, flechas, |, /).
@@ -1083,6 +1103,9 @@ terminal y un ping en el diagrama dan exactamente el mismo resultado.
     Etapa 9c: rsyslog (como "rsyslogd -N1": módulos que no existen o cargados dos veces,
     parámetros mal escritos, entradas de un módulo sin cargar, propiedades que no
     existen en los if, plantillas que faltan, directivas clásicas sin su módulo).
+    Etapa 10a: Dockerfile (instrucciones, etapas, heredocs, y los chequeos de BuildKit
+    con su nombre: JSONArgsRecommended, SecretsUsedInArgOrEnv... más buenas prácticas:
+    etiquetas fijas, apt-get en un solo RUN, --no-cache, usuario sin privilegios).
   - Se suman con el nivel que los usa: manifiestos de Kubernetes, cloud-init y HCL.
   - Cada ejercicio agrega sus propias reglas (por ejemplo, "debe escuchar en 443 con
     TLS").
