@@ -157,6 +157,7 @@ function connectPg(ctx: CommandContext, o: PgOpts, defaultDb?: string): PgConn {
   }
   const svc = t.sys.services.get('postgresql')
   if (!svc?.active) return fail(t.tcp ? 'Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?' : 'No such file or directory\n\tIs the server running locally and accepting connections on that socket?')
+  if (t.sys.isStarting()) return fail('FATAL:  the database system is starting up')
   const s = ensureLoaded(t.sys, 'postgres')
   const ip = t.tcp ? (/^\d+\.\d+\.\d+\.\d+$/.test(t.host) ? t.host : ctx.sys.resolveHost(t.host) ?? '127.0.0.1') : ''
   if (t.tcp && !listensOn(s.loaded?.listen ?? 'localhost', ip, t.from === 'localhost' || ip.startsWith('127.'))) return fail('Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?')
@@ -778,7 +779,7 @@ register('pg_isready', {
     const o = parsePg(ctx.args)
     const t = resolveTarget(ctx.sys, o.host, 5432)
     const label = o.host ? `${o.host}:5432` : '/run/postgresql:5432'
-    if ('error' in t || !t.sys.services.get('postgresql')?.active) {
+    if ('error' in t || !t.sys.services.get('postgresql')?.active || t.sys.isStarting()) {
       ctx.out(`${label} - no response\n`)
       return 2
     }

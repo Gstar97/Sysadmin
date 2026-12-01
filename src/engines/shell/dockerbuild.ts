@@ -388,7 +388,7 @@ const WARNING_EN: Record<string, (msg: string, line: number) => string> = {
 // docker build
 // ---------------------------------------------------------------------------------------
 
-async function cmdBuild(ctx: CommandContext, st: DockerState, args: string[]): Promise<number> {
+export async function cmdBuild(ctx: CommandContext, st: DockerState, args: string[]): Promise<number> {
   const host = ctx.sys
   const tags: string[] = []
   const buildArgs: Record<string, string> = {}

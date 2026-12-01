@@ -631,6 +631,13 @@ export class System {
   static labHooks: ((all: System[], states: BashState[]) => void)[] = []
   /** sleep: pasa el tiempo (para lo que depende de esperar, como la alta disponibilidad). */
   static sleepHooks: ((sys: System, seconds: number) => void)[] = []
+  /** La hora del laboratorio en un equipo (sleep la hace avanzar). */
+  static nowOf: (sys: System) => number = () => Date.now()
+  /** Un servicio que todavía está arrancando (PostgreSQL inicializando su base): hasta cuándo. */
+  startingUntil?: number
+  isStarting(): boolean {
+    return !!this.startingUntil && System.nowOf(this) < this.startingUntil
+  }
   /** Un servidor se apaga (on = false), se prende (on = true) o se reinicia (los dos, seguidos). */
   static powerHooks: ((sys: System, on: boolean) => void)[] = []
 

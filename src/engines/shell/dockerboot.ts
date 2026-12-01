@@ -542,6 +542,8 @@ async function bootPostgres(sys: System, b: BootInput): Promise<BootResult> {
       return { exitCode: 1, logs }
     }
     server = dbServer(sys, 'postgres')
+    // La primera vez, initdb y el arranque llevan unos segundos: hasta entonces no acepta conexiones.
+    sys.startingUntil = System.nowOf(sys) + 3500
     server.initialized = true
     const su = server.users.find((u) => u.name === 'postgres')!
     if (user !== 'postgres') {
@@ -696,6 +698,7 @@ async function bootApp(sys: System, b: BootInput, app: AppSpec): Promise<BootRes
     const r = reach(sys, ip, u.port)
     if ('error' in r) return fail(`connection to server at "${u.host}" (${ip}), port ${u.port} failed: ${r.error === 'timeout' ? 'Connection timed out' : 'No route to host'}`)
     const svc = r.target.services.get(u.port === 3306 ? 'mariadb' : 'postgresql')
+    if (svc?.active && r.target.isStarting()) return fail(`connection to server at "${u.host}" (${ip}), port ${u.port} failed: FATAL:  the database system is starting up`)
     if (!svc?.active) return fail(`connection to server at "${u.host}" (${ip}), port ${u.port} failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?`)
     const s = dbServer(r.target, u.port === 3306 ? 'mariadb' : 'postgres')
     const role = s.users.find((x) => x.name === u.user)

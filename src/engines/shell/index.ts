@@ -58,6 +58,7 @@ import './diskimage'
 import './rsyslog'
 import { verifyDocker } from './docker'
 import './dockerbuild'
+import './dockercompose'
 
 export { Shell, COMMANDS } from './shell'
 export { System } from './system'

@@ -16,7 +16,6 @@ import { SERVICE_LISTEN } from './commands/net'
 import { REPO_GATES, REPO_URLS } from './commands/pkg'
 import { SERVICE_CHECKS, SERVICE_STOPS } from './commands/sysinfo'
 import { ROCKY_PACKAGES, UBUNTU_PACKAGES, type PackageInfo } from './packages'
-import { obsNow } from './observability'
 import type { DbServer } from './db/engine'
 import { applyMounts, bootContainer, makeContainerSys, prepareImageFs, type AppSpec, type LocalImage, type Mount } from './dockerboot'
 import { digestOf, displayRepo, findImage, hex64, parseRef, repoExists, type ImageConfig, type ImageSpec } from '../containers/images'
@@ -191,7 +190,7 @@ export interface Container {
   /** Por qué no pudo arrancar (queda en estado created). */
   startError?: { code: number; msg: string; oci: boolean }
   /** Si lo creó docker compose: proyecto y servicio. */
-  compose?: { project: string; service: string; number: number; workdir: string; configFiles: string }
+  compose?: { project: string; service: string; number: number; workdir: string; configFiles: string; hash?: string }
 }
 
 export interface DockerState {
@@ -211,7 +210,7 @@ const STATE = new WeakMap<System, DockerState>()
 /** El equipo con el que se está trabajando: su reloj avanza con sleep (healthchecks, reinicios). */
 let CURRENT: System | undefined
 export function vnow(): number {
-  return CURRENT ? obsNow(CURRENT) : Date.now()
+  return CURRENT ? System.nowOf(CURRENT) : Date.now()
 }
 export function setDockerHost(sys: System) {
   CURRENT = sys
@@ -2327,6 +2326,8 @@ System.initHooks.push((sys, state) => {
       c.created = sys.bootTime + 60_000
       if (!d.activo) continue
       await start(sys, st, c)
+      // Lo que estaba de antes ya terminó de arrancar hace rato.
+      if (c.sys) c.sys.startingUntil = undefined
       for (const cmd of spec.al_iniciar) await runIn(c, cmd)
       c.startedAt = sys.bootTime + 60_000
       if (spec.estado === 'exited') exitContainerQuiet(sys, st, c, 0)
@@ -2461,4 +2462,4 @@ export function imagesOf(sys: System): LocalImage[] {
   return STATE.get(sys)?.images ?? []
 }
 
-export { fromCatalog, addImage, start as startContainer, exitContainerQuiet, removeContainer, newNetwork, ensureIface, findContainer, statusText, portsText, table, ago, size, short, positional, opt, optAll, findImage, parseEnvFile, memBytesMb, parsePorts, parseMounts, portTaken, tick }
+export { fromCatalog, addImage, checkHealth, runIn, splitShort, startErrorText, start as startContainer, exitContainerQuiet, removeContainer, newNetwork, ensureIface, findContainer, statusText, portsText, table, ago, size, short, positional, opt, optAll, findImage, parseEnvFile, memBytesMb, parsePorts, parseMounts, portTaken, tick }

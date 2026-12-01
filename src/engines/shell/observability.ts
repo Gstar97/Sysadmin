@@ -38,6 +38,7 @@ System.sleepHooks.push((sys, seconds) => {
 export function obsNow(sys: System): number {
   return Date.now() + (SLEPT.get(sys) ?? 0) * 1000
 }
+System.nowOf = obsNow
 
 const STATE = new WeakMap<System, { metricas?: Scenario; logs?: LogScenario }>()
 System.initHooks.push((sys, state: BashState) => {

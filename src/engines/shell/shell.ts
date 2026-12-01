@@ -966,9 +966,15 @@ export class Shell {
 
     // VAR=valor comando: la variable vale solo para ese comando.
     const restore: [string, string | undefined][] = []
+    const tempExported: string[] = []
     for (const a of node.assigns) {
       restore.push([a.name, this.vars.get(a.name)])
       this.vars.set(a.name, (await this.expandWord(a.value, { split: false, glob: false })).join(' '))
+      // Van al entorno del comando aunque no estén exportadas.
+      if (!this.exported.has(a.name)) {
+        this.exported.add(a.name)
+        tempExported.push(a.name)
+      }
     }
     // declare/local/readonly con arreglos: nombre=( ... )
     if (['declare', 'typeset', 'local', 'readonly'].includes(argv[0])) {
@@ -1002,6 +1008,7 @@ export class Shell {
         if (v === undefined) this.vars.delete(k)
         else this.vars.set(k, v)
       }
+      for (const k of tempExported) this.exported.delete(k)
     }
   }
 

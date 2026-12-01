@@ -158,6 +158,11 @@ describe('Docker: datos y volúmenes', () => {
   it('con un volumen con nombre los datos sobreviven al contenedor; con el anónimo se pierden', async () => {
     const { run, check } = await session(lab(READY))
     await run('docker run -d --name db -e POSTGRES_PASSWORD=secreto -v pgdata:/var/lib/postgresql postgres:18')
+    // La primera vez, PostgreSQL tarda unos segundos en inicializar la base.
+    expect((await run('docker exec db pg_isready')).code).toBe(2)
+    expect((await run('docker exec db psql -U postgres -c "SELECT 1"')).out).toContain('the database system is starting up')
+    await run('sleep 5')
+    expect((await run('docker exec db pg_isready')).out).toContain('accepting connections')
     expect((await run('docker exec db psql -U postgres -c "CREATE TABLE pedidos (id int); INSERT INTO pedidos VALUES (1),(2);"')).out).toContain('INSERT 0 2')
     await run('docker rm -f db')
     expect(check({ docker_volumen: 'pgdata', en_uso: false })).toBe(true)
@@ -168,11 +173,13 @@ describe('Docker: datos y volúmenes', () => {
 
     // Sin -v: la imagen declara VOLUME y Docker crea uno anónimo nuevo en cada contenedor.
     await run('docker run -d --name db2 -e POSTGRES_PASSWORD=x postgres:17')
+    await run('sleep 5')
     await run('docker exec db2 psql -U postgres -c "CREATE TABLE t (id int)"')
     const anon = (await run('docker inspect -f "{{range .Mounts}}{{.Name}}{{end}}" db2')).out.trim()
     expect(anon).toMatch(/^[a-f0-9]{64}$/)
     await run('docker rm -f db2')
     await run('docker run -d --name db2 -e POSTGRES_PASSWORD=x postgres:17')
+    await run('sleep 5')
     expect((await run('docker exec db2 psql -U postgres -c "SELECT * FROM t"')).out).toContain('relation "t" does not exist')
     // El volumen viejo sigue ahí, sin usar: se puede recuperar.
     expect((await run('docker volume ls -f dangling=true -q')).out).toContain(anon)
@@ -211,6 +218,7 @@ describe('Docker: redes', () => {
     const { run, check } = await session(lab(READY))
     await run('docker network create tienda')
     await run('docker run -d --name db --network tienda -e POSTGRES_PASSWORD=secreto postgres:18')
+    await run('sleep 5')
     const r = await run('docker run --rm --network tienda -e PGPASSWORD=secreto postgres:18 psql -h db -U postgres -tAc "SELECT 1"')
     expect(r.out).toContain('1\n')
     expect((await run('docker run --rm -e PGPASSWORD=secreto postgres:18 psql -h db -U postgres -c "SELECT 1"')).out).toContain('could not translate host name "db"')
