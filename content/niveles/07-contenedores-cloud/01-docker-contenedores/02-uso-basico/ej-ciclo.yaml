@@ -1,0 +1,81 @@
+tipo: terminal
+shell: bash
+titulo: Correr, mirar, parar y borrar
+descripcion: >-
+  srv01 (Rocky Linux 10) tiene Docker instalado y ana está en el grupo docker. La imagen nginx:1.31
+  ya está bajada.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  docker:
+    grupo: [ana]
+    imagenes: [nginx:1.31]
+pasos:
+  - consigna: >-
+      Arrancá en segundo plano un contenedor llamado web con nginx:1.31, publicado en el puerto
+      8080 del equipo. Pedile la página con curl y después mirá sus registros con docker logs.
+    verificar:
+      - { docker_contenedor: web, estado: running, puerto: "8080:80" }
+      - { comando_usado: "docker (container )?logs" }
+      - { salida_contiene: "GET / HTTP/1.1" }
+    pistas:
+      - "docker run -d --name web -p 8080:80 nginx:1.31"
+      - "curl -s localhost:8080 y después docker logs web"
+    solucion:
+      - docker run -d --name web -p 8080:80 nginx:1.31
+      - curl -s localhost:8080
+      - docker logs web
+    explicacion: >-
+      La imagen oficial de nginx manda sus registros a la salida del proceso en lugar de a archivos,
+      y Docker los guarda: docker logs muestra el arranque y una línea por cada pedido (desde
+      172.17.0.1, la puerta de enlace de la red de Docker). docker logs -f los sigue en vivo y
+      --tail 20 muestra solo los últimos.
+  - consigna: >-
+      Entrá al contenedor con un shell (docker exec -it), cambiá la página de inicio
+      (/usr/share/nginx/html/index.html) por una que diga Hola desde el contenedor, salí y comprobá
+      con curl.
+    verificar:
+      - { comando_usado: "docker exec -it" }
+      - { salida_contiene: "Hola desde el contenedor" }
+    pistas:
+      - "docker exec -it web bash te deja adentro; el prompt cambia."
+      - "echo '<h1>Hola desde el contenedor</h1>' > /usr/share/nginx/html/index.html, después exit."
+    solucion:
+      - docker exec -it web bash
+      - echo '<h1>Hola desde el contenedor</h1>' > /usr/share/nginx/html/index.html
+      - exit
+      - curl -s localhost:8080
+    explicacion: >-
+      -i deja la entrada abierta y -t le da una terminal: juntos, un shell interactivo. Ese cambio
+      vive en la capa de escritura del contenedor. Sirve para diagnosticar, no para trabajar así: el
+      paso siguiente muestra por qué.
+  - consigna: >-
+      Pará el contenedor, miralo con docker ps -a y volvé a arrancarlo: ¿sigue tu página? Después
+      borralo (a la fuerza) y creá otro igual con el mismo nombre. ¿Y ahora?
+    verificar:
+      - { docker_contenedor: web, estado: running }
+      - { salida_contiene: "Welcome to nginx" }
+    pistas:
+      - "docker stop web, docker ps -a, docker start web, curl -s localhost:8080"
+      - "docker rm -f web y el mismo docker run del paso 1."
+    solucion:
+      - docker stop web
+      - docker ps -a
+      - docker start web
+      - curl -s localhost:8080
+      - docker rm -f web
+      - docker run -d --name web -p 8080:80 nginx:1.31
+      - curl -s localhost:8080
+    explicacion: >-
+      Parar y arrancar no pierde nada: el contenedor es el mismo. Borrarlo y crear otro, sí: el nuevo
+      sale limpio de la imagen. Actualizar un contenedor es siempre eso (borrar y crear otro con la
+      imagen nueva), así que lo que tiene que durar no puede vivir adentro: va en la imagen o en un
+      volumen (lección 7.1.4).

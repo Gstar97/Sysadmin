@@ -1,0 +1,40 @@
+tipo: diagrama
+titulo: La vida de un contenedor
+puntos:
+  - id: registro
+    titulo: Del registro a la imagen local
+    area: { x: 2.3, y: 12.5, ancho: 43.1, alto: 25 }
+    texto: >-
+      docker pull baja la imagen del registro (Docker Hub si el nombre no dice otro) y la deja en el
+      equipo; docker images las lista. docker run la baja sola si no está ("Unable to find image
+      locally"). La etiqueta importa: nginx:1.31 es una versión fija; nginx a secas es nginx:latest,
+      que cambia sin aviso.
+  - id: corriendo
+    titulo: docker run
+    area: { x: 53.5, y: 12.5, ancho: 18.6, alto: 17.5 }
+    texto: >-
+      docker run crea el contenedor y arranca su programa principal. Con -d queda en segundo plano
+      y devuelve el ID; sin -d, la terminal queda pegada mostrando lo que escribe. El contenedor vive
+      mientras viva ese programa: si termina (o falla), el contenedor pasa a Exited.
+  - id: parado
+    titulo: Parado no es borrado
+    area: { x: 80.2, y: 12.5, ancho: 17.5, alto: 17.5 }
+    texto: >-
+      docker stop manda una señal al programa para que termine ordenadamente (y a los 10 segundos lo
+      mata). El contenedor queda en Exited con lo que se escribió adentro, ocupando lugar: docker ps
+      no lo muestra, docker ps -a sí. docker start lo vuelve a arrancar tal como estaba.
+  - id: borrado
+    titulo: docker rm
+    area: { x: 53.5, y: 50, ancho: 18.6, alto: 17.5 }
+    texto: >-
+      docker rm borra un contenedor parado (con -f, aunque esté corriendo). Lo que se escribió
+      adentro se pierde: la imagen queda, pero la capa de escritura del contenedor no. docker run
+      --rm lo borra solo al terminar, útil para comandos de una vez.
+  - id: mientras
+    titulo: Mientras corre
+    area: { x: 2.3, y: 75, ancho: 95.4, alto: 22 }
+    texto: >-
+      docker logs muestra lo que el programa escribe en la salida (lo primero que se mira cuando algo
+      falla). docker exec corre un comando adentro (-it para un shell interactivo). docker inspect da
+      toda la configuración en JSON; docker top, los procesos; docker stats, CPU y memoria. Las
+      opciones de docker run más usadas: -d, --name, -p equipo:contenedor y -e VARIABLE=valor.

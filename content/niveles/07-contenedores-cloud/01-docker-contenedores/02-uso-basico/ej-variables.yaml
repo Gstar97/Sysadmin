@@ -1,0 +1,60 @@
+tipo: terminal
+shell: bash
+titulo: Una base de datos que pide una variable
+descripcion: >-
+  srv01 (Rocky Linux 10) tiene Docker y la imagen postgres:18 ya bajada. Ana está en el grupo
+  docker.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  docker:
+    grupo: [ana]
+    imagenes: [postgres:18]
+pasos:
+  - consigna: >-
+      Arrancá en segundo plano un contenedor llamado db con postgres:18. Mirá si quedó corriendo y,
+      si no, averiguá por qué.
+    verificar:
+      - { docker_contenedor: db, estado: exited }
+      - { salida_contiene: "POSTGRES_PASSWORD" }
+    pistas:
+      - "docker run -d --name db postgres:18 y después docker ps -a"
+      - "Lo que dijo el programa antes de terminar está en docker logs db."
+    solucion:
+      - docker run -d --name db postgres:18
+      - docker ps -a
+      - docker logs db
+    explicacion: >-
+      El contenedor arrancó y terminó enseguida (Exited (1)): la imagen se niega a crear una base sin
+      contraseña para el superusuario. docker run -d no muestra nada de eso; docker ps -a y docker
+      logs, sí. Es lo primero que se mira cuando un contenedor no queda corriendo.
+  - consigna: >-
+      Borrá ese contenedor y crealo de nuevo pasándole la contraseña con -e (POSTGRES_PASSWORD) y una
+      base llamada tienda (POSTGRES_DB). Esperá unos segundos y conectate con psql adentro del
+      contenedor para listar las bases.
+    verificar:
+      - { docker_contenedor: db, estado: running, variable: "POSTGRES_DB=tienda" }
+      - { docker_contenedor: db, variable: POSTGRES_PASSWORD }
+      - { salida_contiene: "tienda" }
+    pistas:
+      - "El nombre db ya está ocupado por el contenedor parado: docker rm db primero."
+      - "docker run -d --name db -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda postgres:18"
+      - "La primera vez tarda unos segundos en crear la base: sleep 5 y docker exec db psql -U postgres -l"
+    solucion:
+      - docker rm db
+      - docker run -d --name db -e POSTGRES_PASSWORD=secreto -e POSTGRES_DB=tienda postgres:18
+      - sleep 5
+      - docker exec db psql -U postgres -l
+    explicacion: >-
+      Las imágenes se configuran con variables de entorno: la misma imagen sirve para cualquier
+      contraseña o nombre de base. Si psql falla en los primeros segundos ("the database system is
+      starting up"), es que todavía está inicializando. Una contraseña en la línea de comandos queda
+      en el historial y en docker inspect: en la lección 7.1.5 se pasa desde un archivo .env.

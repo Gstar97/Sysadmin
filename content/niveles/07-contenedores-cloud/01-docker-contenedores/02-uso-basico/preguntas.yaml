@@ -1,0 +1,83 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué hace -p 8080:80 en docker run?
+  opciones:
+    - { texto: "Lo que llega al puerto 8080 del equipo va al puerto 80 del contenedor", correcta: true, explicacion: "Primero el del equipo, después el del contenedor." }
+    - { texto: "Lo que llega al 80 del equipo va al 8080 del contenedor", explicacion: "Es al revés: equipo:contenedor." }
+    - { texto: "Abre el 8080 en firewalld", explicacion: "Docker pone sus propias reglas, sin tocar firewalld." }
+    - { texto: "Limita el contenedor a 8080 conexiones", explicacion: "No." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: Un contenedor no aparece en docker ps. ¿Qué es lo primero que conviene mirar?
+  opciones:
+    - { texto: "docker ps -a, para ver si está parado y con qué código salió, y después docker logs", correcta: true, explicacion: "docker ps solo muestra los que corren." }
+    - { texto: "Reinstalar Docker", explicacion: "Casi nunca es el problema." }
+    - { texto: "docker images", explicacion: "Muestra imágenes, no contenedores." }
+    - { texto: "systemctl status nginx", explicacion: "El nginx del contenedor no es un servicio del equipo." }
+- id: p03
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: ¿Qué está pasando?
+  salida: |
+    $ docker ps
+    permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: ...
+    $ id
+    uid=1000(ana) gid=1000(ana) groups=1000(ana),10(wheel)
+    $ id ana
+    uid=1000(ana) gid=1000(ana) groups=1000(ana),10(wheel),1001(docker)
+  opciones:
+    - { texto: "Ana ya está en el grupo docker, pero la sesión abierta no lo tomó: hay que volver a entrar (o usar newgrp docker)", correcta: true, explicacion: "id sin argumentos muestra los grupos de la sesión; id ana, los de /etc/group." }
+    - { texto: "El servicio docker no está corriendo", explicacion: "Ese error sería \"Cannot connect to the Docker daemon\"." }
+    - { texto: "Ana no está en el grupo docker", explicacion: "id ana muestra que sí." }
+    - { texto: "Falta instalar docker-ce-cli", explicacion: "El comando docker existe: respondió." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Por qué estar en el grupo docker equivale a ser root?
+  opciones:
+    - { texto: "Porque se puede arrancar un contenedor que monte / del equipo y modificar cualquier archivo", correcta: true, explicacion: "El servicio corre como root y hace lo que le pidas." }
+    - { texto: "Porque el grupo docker tiene el GID 0", explicacion: "Tiene un GID común." }
+    - { texto: "Porque docker agrega al usuario a sudoers", explicacion: "No toca sudoers." }
+    - { texto: "No equivale: solo deja ver los contenedores", explicacion: "Deja hacer todo con el servicio, que corre como root." }
+- id: p05
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: docker ps -a muestra "Exited (137)". ¿Qué quiere decir?
+  opciones:
+    - { texto: "Que el proceso fue terminado a la fuerza (SIGKILL): docker kill, un stop que no respondió o el kernel por falta de memoria", correcta: true, explicacion: "137 = 128 + 9 (SIGKILL)." }
+    - { texto: "Que terminó bien", explicacion: "Eso es Exited (0)." }
+    - { texto: "Que el contenedor tiene 137 procesos", explicacion: "Es el código de salida." }
+    - { texto: "Que falta una variable de entorno", explicacion: "Eso suele dar 1 y un mensaje en docker logs." }
+- id: p06
+  tipo: completar_comando
+  dificultad: 2
+  enunciado: Completá el comando que arranca en segundo plano un contenedor llamado db con postgres:18 y la contraseña secreto.
+  prompt: "ana@srv01:~$"
+  aceptadas:
+    - "docker run -d --name db -e POSTGRES_PASSWORD=secreto postgres:18"
+    - "docker run --name db -d -e POSTGRES_PASSWORD=secreto postgres:18"
+    - "docker run -d -e POSTGRES_PASSWORD=secreto --name db postgres:18"
+    - "docker run --name db -e POSTGRES_PASSWORD=secreto -d postgres:18"
+  explicacion: El orden de las opciones no importa, pero tienen que ir antes del nombre de la imagen.
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 1
+  enunciado: Cambiaste un archivo adentro de un contenedor con docker exec. ¿Cuándo se pierde el cambio?
+  opciones:
+    - { texto: "Cuando el contenedor se borra (docker rm), por ejemplo para recrearlo con una imagen nueva", correcta: true, explicacion: "stop y start lo conservan; rm no." }
+    - { texto: "Con docker stop", explicacion: "Parado, el contenedor sigue existiendo con sus cambios." }
+    - { texto: "Nunca", explicacion: "La capa de escritura se borra con el contenedor." }
+    - { texto: "Al reiniciar el equipo", explicacion: "El contenedor sigue existiendo después del reinicio." }
+- id: p08
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Una base de datos solo la usa una aplicación que corre en el mismo equipo. ¿Cómo publicarías su puerto?
+  opciones:
+    - { texto: "-p 127.0.0.1:5432:5432, o mejor no publicarlo y conectar los dos contenedores por una red de Docker", correcta: true, explicacion: "Así no queda expuesta a la red." }
+    - { texto: "-p 5432:5432 y cerrar el puerto en firewalld", explicacion: "Docker pasa por encima de firewalld." }
+    - { texto: "-p 5432", explicacion: "Lo publica en un puerto al azar, abierto a la red." }
+    - { texto: "No se puede limitar", explicacion: "Se puede elegir la dirección donde escucha." }

@@ -1,0 +1,73 @@
+tipo: terminal
+shell: bash
+titulo: Instalar Docker en Rocky Linux
+descripcion: >-
+  srv01 es un Rocky Linux 10 recién instalado, con salida a internet. Tu usuario es ana, con sudo.
+  Docker no viene en los repositorios de Rocky: se instala desde el repositorio oficial de Docker.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+pasos:
+  - consigna: >-
+      Agregá el repositorio de Docker con dnf config-manager (el archivo está en
+      https://download.docker.com/linux/rhel/docker-ce.repo) e instalá docker-ce, docker-ce-cli,
+      containerd.io, docker-buildx-plugin y docker-compose-plugin.
+    verificar:
+      - { archivo: /etc/yum.repos.d/docker-ce.repo, existe: true }
+      - { paquete: docker-ce }
+      - { paquete: docker-compose-plugin }
+    pistas:
+      - "Sin el repositorio, dnf install docker-ce dice \"No match for argument\"."
+      - "sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo"
+      - "sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+    solucion:
+      - sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+      - sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    explicacion: >-
+      En Rocky el repositorio de Docker es para RHEL: el mismo que usan RHEL, AlmaLinux y Rocky.
+      Rocky trae Podman en sus repositorios; Docker viene de afuera, y por eso hay que agregar el
+      repositorio (con su clave GPG, que dnf pide confirmar la primera vez).
+  - consigna: >-
+      Probá docker ps. Después arrancá el servicio docker y dejalo habilitado para que arranque con
+      el equipo, y volvé a probar.
+    verificar:
+      - { servicio: docker, activo: true, habilitado: true }
+      - { salida_contiene: "permission denied" }
+    pistas:
+      - "En Rocky, instalar no lo arranca: sudo systemctl enable --now docker"
+      - "El segundo error ya no es del servicio: es de permisos sobre /var/run/docker.sock."
+    solucion:
+      - docker ps
+      - sudo systemctl enable --now docker
+      - docker ps
+    explicacion: >-
+      "Cannot connect to the Docker daemon" quiere decir que el servicio no está corriendo. Una vez
+      arrancado, el error pasa a ser "permission denied ... docker.sock": el cliente habla con el
+      servicio por ese socket, y solo pueden usarlo root y el grupo docker.
+  - consigna: >-
+      Agregá a ana al grupo docker y hacé que la sesión lo tome sin salir (newgrp docker). Comprobá
+      con id y corré la imagen hello-world.
+    verificar:
+      - { grupo: docker, miembros: [ana] }
+      - { salida_contiene: "Hello from Docker!" }
+    pistas:
+      - "sudo usermod -aG docker ana"
+      - "Los grupos se cargan al iniciar sesión: id todavía no muestra docker. newgrp docker abre un shell con el grupo nuevo."
+    solucion:
+      - sudo usermod -aG docker ana
+      - newgrp docker
+      - id
+      - docker run hello-world
+    explicacion: >-
+      hello-world no estaba en el equipo: Docker la bajó de Docker Hub, creó un contenedor, el
+      programa escribió el mensaje y terminó. Ojo: estar en el grupo docker es casi lo mismo que ser
+      root (se puede montar / del equipo en un contenedor y tocar cualquier archivo). Solo para quien
+      igual tendría sudo.

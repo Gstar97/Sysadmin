@@ -1,0 +1,114 @@
+---
+id: n7-m1-l2
+titulo: Uso básico de Docker
+minutos: 150
+objetivos:
+  - Instalar Docker desde su repositorio oficial y entender el servicio, el socket y el grupo docker.
+  - Ejecutar, listar, detener, arrancar y borrar contenedores, publicar puertos y pasar variables de entorno.
+  - Diagnosticar un contenedor con docker logs, docker exec, docker inspect y docker ps -a.
+glosario: [publicar-puerto, grupo-docker, variables-entorno-contenedor]
+verificado: 2026-12
+---
+
+import ciclo from './ciclo.svg?raw'
+import cicloDatos from './ciclo.yaml'
+import ejInstalar from './ej-instalar.yaml'
+import ejCiclo from './ej-ciclo.yaml'
+import ejVariables from './ej-variables.yaml'
+
+Con lo de la lección anterior alcanza para entender qué es un contenedor. Ahora toca usarlos: instalar Docker en un servidor, correr una aplicación, publicarla en un puerto, configurarla con variables, mirar qué le pasa y sacarla de ahí. Son diez comandos que se usan todos los días.
+
+<AntesDeEmpezar>
+- Repositorios y paquetes con dnf (lección 1.3.1) y servicios con systemctl (lección 1.3.3).
+- Usuarios y grupos (lección 1.2.1).
+- Qué es un contenedor (lección 7.1.1).
+</AntesDeEmpezar>
+
+## Instalar Docker
+
+Docker no viene en los repositorios de Rocky Linux (que trae Podman, lección 7.1.6) ni en la versión actual en los de Ubuntu: se instala desde el repositorio oficial de Docker, que tiene la última versión estable. En Rocky:
+
+```bash
+sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+```
+
+En Ubuntu son más pasos (bajar la clave GPG a /etc/apt/keyrings, crear /etc/apt/sources.list.d/docker.sources que la nombra con Signed-By, apt update e instalar los mismos paquetes), y el servicio queda andando apenas se instala. Los pasos exactos están en docs.docker.com, sección "Install Docker Engine on Ubuntu".
+
+Las piezas que quedan instaladas:
+
+- **docker** es el cliente: el comando que escribís.
+- **dockerd** es el servicio (docker.service) que hace el trabajo, con **containerd** abajo.
+- Se hablan por el socket **/var/run/docker.sock**, que solo pueden usar root y el **grupo docker**.
+
+Agregar tu usuario al grupo docker evita escribir sudo cada vez, pero tiene un costo: quien puede usar ese socket puede arrancar un contenedor que monte el disco entero del equipo y modificar cualquier archivo. **Estar en el grupo docker equivale a ser root.** Solo para quien de todas formas tendría sudo.
+
+<Terminal ejercicio={ejInstalar} />
+
+## La vida de un contenedor
+
+<DiagramaInteractivo datos={cicloDatos} svg={ciclo} alt="De izquierda a derecha: el registro (Docker Hub, ghcr.io), del que docker pull baja la imagen local (docker images); docker run crea el contenedor corriendo (docker ps); docker stop lo deja parado (Exited, se ve con docker ps -a) y docker start lo vuelve a arrancar. docker rm borra un contenedor parado y docker rm -f uno corriendo: la capa de escritura se pierde. Abajo, los comandos para mirar un contenedor que corre (logs, exec -it, inspect, top, stats) y un docker run completo con -d, --name, -p y -e." />
+
+El comando más importante es `docker run`, y casi siempre lleva las mismas opciones:
+
+```bash
+docker run -d --name web -p 8080:80 -e TZ=America/Argentina/Buenos_Aires nginx:1.31
+```
+
+| Opción | Para qué |
+| --- | --- |
+| `-d` | En segundo plano (sin -d la terminal queda mostrando lo que escribe el programa) |
+| `--name web` | Un nombre para referirse a él (si no, Docker inventa uno, como `brave_turing`) |
+| `-p 8080:80` | Publica el puerto: lo que llega al 8080 del equipo va al 80 del contenedor |
+| `-p 127.0.0.1:8080:80` | Lo mismo, pero solo desde el propio equipo |
+| `-e CLAVE=valor` | Una variable de entorno: así se configuran casi todas las imágenes |
+| `--rm` | Que se borre solo al terminar (para comandos de una vez) |
+| `-it` | Interactivo con terminal (para un shell: `docker run -it --rm alpine:3.24 sh`) |
+
+Un detalle que sorprende: **un puerto publicado con Docker queda abierto aunque firewalld o ufw no lo permitan**, porque Docker agrega sus propias reglas al firewall del kernel. Si un servicio no tiene que verse desde afuera, se publica en 127.0.0.1 o no se publica.
+
+<Terminal ejercicio={ejCiclo} />
+
+## Configurar con variables y diagnosticar
+
+Las imágenes de servicios se configuran con **variables de entorno**: la de PostgreSQL necesita POSTGRES_PASSWORD y acepta POSTGRES_USER y POSTGRES_DB; la de cada aplicación, las suyas (están en su página de Docker Hub). Si falta una obligatoria, el programa termina y el contenedor también.
+
+Cuando un contenedor no queda corriendo, el orden es siempre el mismo:
+
+1. `docker ps -a`: ¿está parado? ¿Con qué código salió? `Exited (0)` es que terminó bien (un comando de una vez); `Exited (1)` o más, un error; `Exited (137)`, que lo mataron (docker kill, o el kernel por falta de memoria).
+2. `docker logs NOMBRE`: lo último que dijo el programa casi siempre explica el problema.
+3. `docker inspect NOMBRE`: la configuración completa (variables, puertos, volúmenes). Con `-f` se saca un dato: `docker inspect -f '{{.State.ExitCode}}' db`.
+4. Si está corriendo pero no responde: `docker exec` para mirar desde adentro.
+
+<Terminal ejercicio={ejVariables} />
+
+<EnSimple>
+Docker se instala desde su propio repositorio y queda como un servicio con el que el comando docker habla por un socket; quien puede usar ese socket (root y el grupo docker) tiene control total del equipo. docker run crea y arranca un contenedor: -d lo deja de fondo, --name le pone nombre, -p publica un puerto y -e le pasa configuración. stop y start no pierden nada; rm sí. Cuando algo falla: docker ps -a, docker logs y docker inspect, en ese orden.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Agregar a cualquiera al grupo docker">
+    Es darle root sin decirlo. Para quien no tiene que administrar el equipo, mejor Podman sin root (lección 7.1.6).
+  </ErrorComun>
+  <ErrorComun titulo="Confiar en el firewall con los puertos publicados">
+    -p 5432:5432 deja la base visible desde la red aunque firewalld no tenga ese puerto. Lo que es solo para el equipo se publica en 127.0.0.1, o no se publica y se usa una red de Docker (lección 7.1.4).
+  </ErrorComun>
+  <ErrorComun titulo="Arreglar un contenedor desde adentro">
+    Cambiar archivos con docker exec funciona hasta que el contenedor se recrea. El cambio va en la imagen, en una variable o en un volumen.
+  </ErrorComun>
+  <ErrorComun titulo="Mirar solo docker ps">
+    Un contenedor que falló no aparece en docker ps: está en docker ps -a con su código de salida. Y la razón, en docker logs.
+  </ErrorComun>
+  <ErrorComun titulo="Contraseñas en la línea de comandos">
+    -e POSTGRES_PASSWORD=secreto queda en el historial del shell y en docker inspect. En la lección 7.1.5 se pasan desde un archivo .env que no va a Git.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- Docker se instala desde download.docker.com; en Rocky hay que habilitar y arrancar docker.service.
+- El cliente habla con dockerd por /var/run/docker.sock; el grupo docker equivale a root. Los grupos nuevos se toman al volver a entrar (o con newgrp).
+- docker run -d --name web -p 8080:80 -e CLAVE=valor imagen:etiqueta. Un puerto publicado pasa por encima de firewalld y ufw.
+- stop/start conservan el contenedor; rm lo borra con lo que tenía adentro; --rm lo borra solo al terminar.
+- Para diagnosticar: docker ps -a (código de salida), docker logs, docker inspect, docker exec.
+</Resumen>
