@@ -1,0 +1,42 @@
+tipo: diagrama
+titulo: Máquinas virtuales y contenedores
+puntos:
+  - id: vms
+    titulo: Cada VM, un sistema entero
+    area: { x: 2.3, y: 9.5, ancho: 45.4, alto: 71.5 }
+    texto: >-
+      Cada máquina virtual tiene su sistema operativo completo, con su propio kernel, sobre un
+      hipervisor que le hace creer que tiene hardware propio. Aísla muy bien (otro kernel, otra
+      memoria), pero cada una ocupa gigas, arranca en un minuto y hay que mantenerla como cualquier
+      servidor.
+  - id: contenedores
+    titulo: Contenedores, procesos aislados
+    area: { x: 54.2, y: 16.7, ancho: 43.6, alto: 26.2 }
+    texto: >-
+      Un contenedor es la aplicación con sus bibliotecas y nada más: no trae kernel ni arranca un
+      sistema. Para el equipo es un proceso común (aparece en ps), al que el kernel le muestra solo
+      sus archivos, su red y sus procesos. Pesa decenas de MB y arranca en un segundo.
+  - id: motor
+    titulo: El motor y el kernel
+    area: { x: 54.2, y: 45.2, ancho: 41.6, alto: 21.4 }
+    texto: >-
+      Docker o Podman bajan las imágenes y le piden al kernel que arme el contenedor; el que lo arranca
+      de verdad es un runtime chico (runc o crun). El aislamiento lo dan los namespaces (cada
+      contenedor ve su propio árbol de procesos, su red, su nombre de equipo) y los cgroups limitan
+      cuánta CPU y memoria puede usar. El kernel es uno solo y es el del equipo: por eso un contenedor
+      de Linux necesita un kernel de Linux, y un problema del kernel afecta a todos.
+  - id: base
+    titulo: Debajo, hardware o una VM
+    area: { x: 54.2, y: 68.6, ancho: 41.6, alto: 9.5 }
+    texto: >-
+      No se elige uno u otro: en la práctica los contenedores corren casi siempre dentro de máquinas
+      virtuales (las de un Proxmox, las de la nube). La VM da el aislamiento fuerte entre clientes o
+      áreas; los contenedores empaquetan y mueven las aplicaciones.
+  - id: imagen
+    titulo: Imagen, contenedor y registro
+    area: { x: 2.3, y: 83.8, ancho: 95.4, alto: 13.8 }
+    texto: >-
+      La imagen es la plantilla: archivos en capas de solo lectura más la configuración (qué programa
+      arrancar, qué puerto usa). Un contenedor es una imagen andando, con una capa propia donde
+      escribe. El registro guarda y distribuye imágenes (Docker Hub, el de GitHub, uno propio). Todo
+      sigue el estándar OCI, así que una imagen hecha con Docker anda en Podman o en Kubernetes.

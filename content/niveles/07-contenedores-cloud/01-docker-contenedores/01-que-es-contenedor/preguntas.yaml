@@ -1,0 +1,81 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué tiene adentro un contenedor que una máquina virtual sí tiene y él no?
+  opciones:
+    - { texto: "Nada: un contenedor no tiene kernel propio, usa el del equipo", correcta: true, explicacion: "La VM trae su sistema operativo completo con kernel; el contenedor, solo la aplicación y sus bibliotecas." }
+    - { texto: "Bibliotecas", explicacion: "El contenedor sí trae sus bibliotecas." }
+    - { texto: "Una dirección IP", explicacion: "Con el namespace de red tiene la suya." }
+    - { texto: "Un sistema de archivos", explicacion: "Tiene el de su imagen." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué es una imagen de contenedor?
+  opciones:
+    - { texto: "La plantilla de solo lectura, en capas, de la que se crean los contenedores", correcta: true, explicacion: "Archivos más configuración: qué programa arrancar, con qué usuario, qué puerto usa." }
+    - { texto: "Una copia del disco de una máquina virtual", explicacion: "Eso es una plantilla de VM." }
+    - { texto: "Una captura de pantalla del contenedor andando", explicacion: "No." }
+    - { texto: "El servidor que guarda contenedores", explicacion: "Eso es un registro (y guarda imágenes)." }
+- id: p03
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Qué pieza del kernel hace que un contenedor no pueda usar más de 512 MB de memoria?
+  opciones:
+    - { texto: "Los cgroups", correcta: true, explicacion: "Limitan CPU, memoria y disco de un grupo de procesos." }
+    - { texto: "El namespace de procesos", explicacion: "Aísla lo que ve, no lo que consume." }
+    - { texto: "SELinux", explicacion: "Controla accesos, no consumo." }
+    - { texto: "El hipervisor", explicacion: "Los contenedores no usan hipervisor." }
+- id: p04
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: El equipo es un Rocky Linux 10. ¿Qué muestran estas salidas?
+  salida: |
+    $ docker exec web cat /etc/os-release | head -1
+    PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
+    $ docker exec web uname -r
+    6.12.0-55.el10.x86_64
+    $ uname -r
+    6.12.0-55.el10.x86_64
+  opciones:
+    - { texto: "Los archivos del contenedor son los de su imagen (Debian), pero el kernel es el del equipo", correcta: true, explicacion: "El namespace de montajes le muestra sus archivos; el kernel es uno solo." }
+    - { texto: "El contenedor arrancó un Debian completo dentro del Rocky", explicacion: "No arranca ningún sistema: es un proceso." }
+    - { texto: "Hay un error: un Debian no puede tener un kernel de Rocky", explicacion: "Es lo normal: el contenedor no trae kernel." }
+    - { texto: "El contenedor es una máquina virtual con Debian", explicacion: "Una VM tendría su propio kernel." }
+- id: p05
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Una empresa quiere separar a dos clientes que comparten un servidor de forma que, si uno compromete su aplicación, no llegue al otro. ¿Qué conviene?
+  opciones:
+    - { texto: "Una máquina virtual por cliente, y adentro de cada una sus contenedores", correcta: true, explicacion: "La VM da el aislamiento fuerte (otro kernel); los contenedores, la forma de empaquetar." }
+    - { texto: "Un contenedor por cliente en el mismo equipo", explicacion: "Comparten el kernel: una falla del kernel los expone a los dos." }
+    - { texto: "Dos imágenes distintas", explicacion: "La imagen no aísla; lo que corre, sí." }
+    - { texto: "Dos registros", explicacion: "No tiene que ver con dónde se guardan las imágenes." }
+- id: p06
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué es cierto sobre el estándar OCI? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "Define el formato de las imágenes y cómo se corren los contenedores", correcta: true, explicacion: "Imagen y runtime." }
+    - { texto: "Hace que una imagen armada con Docker ande en Podman y en Kubernetes", correcta: true, explicacion: "Por eso se puede mover sin cambios." }
+    - { texto: "Permite correr contenedores de Windows sobre un kernel de Linux", explicacion: "El kernel sigue siendo el del equipo." }
+    - { texto: "Es un producto de Docker que hay que pagar", explicacion: "Es un estándar abierto." }
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 1
+  enunciado: Borrás un contenedor con docker rm -f. ¿Qué pasa con su imagen?
+  opciones:
+    - { texto: "Sigue en el equipo: se pueden crear otros contenedores con ella", correcta: true, explicacion: "Se va el contenedor y su capa de escritura, no la plantilla." }
+    - { texto: "Se borra también", explicacion: "Para borrarla, docker rmi." }
+    - { texto: "Se vuelve a bajar del registro", explicacion: "No se tocó." }
+    - { texto: "Se guarda con los cambios del contenedor", explicacion: "Los cambios de la capa de escritura se pierden." }
+- id: p08
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Qué diferencia principal tiene Podman respecto de Docker?
+  opciones:
+    - { texto: "No necesita un servicio corriendo de fondo y puede trabajar sin root", correcta: true, explicacion: "Cada usuario tiene sus imágenes y contenedores (lección 7.1.6)." }
+    - { texto: "Usa un formato de imagen distinto", explicacion: "Los dos siguen OCI." }
+    - { texto: "Solo corre en Windows", explicacion: "Es de Linux; viene con Rocky y RHEL." }
+    - { texto: "Crea máquinas virtuales", explicacion: "Crea contenedores." }

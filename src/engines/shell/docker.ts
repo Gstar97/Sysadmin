@@ -8,7 +8,7 @@
 import { register, Shell, Stdin, type CommandContext } from './shell'
 import './apk'
 import './pytools'
-import { System, SERVICE_PROCS, type NetIface } from './system'
+import { KERNEL_VERSION, System, SERVICE_PROCS, type NetIface } from './system'
 import { ROOT_CRED, normalizePath } from './vfs'
 import { endpointAt, INTERNET_FILES, PORT_FORWARDS, SERVERS } from './http'
 import { INBOUND_BYPASS } from './hosts'
@@ -2367,7 +2367,7 @@ register('docker', {
         return 1
       case 'info': {
         const running = st.containers.filter((c) => c.state === 'running').length
-        ctx.out(`Client: Docker Engine - Community\n Version:    ${DOCKER_VERSION}\n Context:    default\n Debug Mode: false\n Plugins:\n  buildx: Docker Buildx (Docker Inc.)\n    Version:  v${BUILDX_VERSION}\n  compose: Docker Compose (Docker Inc.)\n    Version:  v${COMPOSE_VERSION}\n\nServer:\n Containers: ${st.containers.length}\n  Running: ${running}\n  Paused: 0\n  Stopped: ${st.containers.length - running}\n Images: ${st.images.length}\n Server Version: ${DOCKER_VERSION}\n Storage Driver: overlayfs\n  driver-type: io.containerd.snapshotter.v1\n Logging Driver: json-file\n Cgroup Driver: systemd\n Cgroup Version: 2\n Runtimes: io.containerd.runc.v2 runc\n Default Runtime: runc\n Security Options:\n  seccomp\n   Profile: builtin\n  cgroupns\n Kernel Version: ${ctx.sys.distro === 'rocky' ? '6.12.0-55.12.1.el10_0.x86_64' : '6.8.0-88-generic'}\n Operating System: ${ctx.sys.distro === 'rocky' ? 'Rocky Linux 10.1 (Red Quartz)' : 'Ubuntu 24.04.3 LTS'}\n OSType: linux\n Architecture: x86_64\n CPUs: ${ctx.sys.ncpu}\n Total Memory: ${(ctx.sys.memTotalKb / 1024 / 1024).toFixed(2)}GiB\n Name: ${ctx.sys.hostname}\n Docker Root Dir: /var/lib/docker\n Live Restore Enabled: false\n`)
+        ctx.out(`Client: Docker Engine - Community\n Version:    ${DOCKER_VERSION}\n Context:    default\n Debug Mode: false\n Plugins:\n  buildx: Docker Buildx (Docker Inc.)\n    Version:  v${BUILDX_VERSION}\n  compose: Docker Compose (Docker Inc.)\n    Version:  v${COMPOSE_VERSION}\n\nServer:\n Containers: ${st.containers.length}\n  Running: ${running}\n  Paused: 0\n  Stopped: ${st.containers.length - running}\n Images: ${st.images.length}\n Server Version: ${DOCKER_VERSION}\n Storage Driver: overlayfs\n  driver-type: io.containerd.snapshotter.v1\n Logging Driver: json-file\n Cgroup Driver: systemd\n Cgroup Version: 2\n Runtimes: io.containerd.runc.v2 runc\n Default Runtime: runc\n Security Options:\n  seccomp\n   Profile: builtin\n  cgroupns\n Kernel Version: ${ctx.sys.kernelRelease ?? KERNEL_VERSION[ctx.sys.distro === 'rocky' ? 'rocky' : 'ubuntu']}\n Operating System: ${ctx.sys.distro === 'rocky' ? 'Rocky Linux 10.0 (Red Quartz)' : 'Ubuntu 24.04.2 LTS'}\n OSType: linux\n Architecture: x86_64\n CPUs: ${ctx.sys.ncpu}\n Total Memory: ${(ctx.sys.memTotalKb / 1024 / 1024).toFixed(2)}GiB\n Name: ${ctx.sys.hostname}\n Docker Root Dir: /var/lib/docker\n Live Restore Enabled: false\n`)
         return 0
       }
       default:

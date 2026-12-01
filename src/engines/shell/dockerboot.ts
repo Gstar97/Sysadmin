@@ -5,7 +5,7 @@
  * (con los datos en su volumen), las aplicaciones propias responden por HTTP y revisan su base, y
  * las imágenes de sistema (alpine, debian) corren el comando que se les pase.
  */
-import { System, type Service } from './system'
+import { KERNEL_VERSION, System, type Service } from './system'
 import { UBUNTU_PACKAGES } from './packages'
 import { DEBIAN_EXTRA } from '../containers/pkgs'
 import { aptListsPresent } from './apk'
@@ -342,6 +342,9 @@ export function makeContainerSys(b: BootInput): System {
     sys.aptListsEmpty = !aptListsPresent(sys)
     sys.aptMirror = img.os === 'ubuntu' ? 'http://archive.ubuntu.com/ubuntu noble/main' : 'http://deb.debian.org/debian trixie/main'
   }
+  // El kernel es el del equipo: un contenedor no trae kernel propio.
+  sys.kernelRelease = b.host.kernelRelease ?? KERNEL_VERSION[b.host.distro === 'rocky' ? 'rocky' : 'ubuntu']
+  sys.kernelBuild = b.host.kernelBuild ?? (b.host.distro === 'rocky' ? '#1 SMP PREEMPT_DYNAMIC Fri Jun 20 12:00:00 UTC 2025' : '#60-Ubuntu SMP PREEMPT_DYNAMIC Fri Mar 14 18:29:48 UTC 2025')
   sys.containerInfo = { id: b.id, image: img.refs[0] ?? img.id, versions: img.versions, os: img.os, shell: img.os === 'alpine' || img.os === 'scratch' ? 'sh' : 'bash' }
   v.writeFile('/etc/resolv.conf', 'nameserver 127.0.0.11\noptions ndots:0\n', ROOT_CRED)
   sys.containerDns = b.resolve
@@ -468,7 +471,7 @@ async function bootNginx(sys: System, run: (cmd: string) => Promise<{ code: numb
     return { exitCode: 1, logs }
   }
   const ver = sys.containerInfo?.versions.nginx ?? '1.30.1'
-  logs.push(...[`${t} [notice] 1#1: using the "epoll" event method`, `${t} [notice] 1#1: nginx/${ver}`, `${t} [notice] 1#1: built by gcc 14.2.0 (Debian 14.2.0-19) `, `${t} [notice] 1#1: OS: Linux 6.12.0-55.12.1.el10_0.x86_64`, `${t} [notice] 1#1: getrlimit(RLIMIT_NOFILE): 1073741816:1073741816`, `${t} [notice] 1#1: start worker processes`, `${t} [notice] 1#1: start worker process 29`, `${t} [notice] 1#1: start worker process 30`].map((line) => ({ err: true, line })))
+  logs.push(...[`${t} [notice] 1#1: using the "epoll" event method`, `${t} [notice] 1#1: nginx/${ver}`, `${t} [notice] 1#1: built by gcc 14.2.0 (Debian 14.2.0-19) `, `${t} [notice] 1#1: OS: Linux ${sys.kernelRelease}`, `${t} [notice] 1#1: getrlimit(RLIMIT_NOFILE): 1073741816:1073741816`, `${t} [notice] 1#1: start worker processes`, `${t} [notice] 1#1: start worker process 29`, `${t} [notice] 1#1: start worker process 30`].map((line) => ({ err: true, line })))
   sys.services.set('nginx', svc('nginx', [80]))
   return { logs, proc: { cmd: 'nginx: master process nginx -g daemon off;', user: 'root', comm: 'nginx', children: [{ cmd: 'nginx: worker process', user: 'nginx', comm: 'nginx' }, { cmd: 'nginx: worker process', user: 'nginx', comm: 'nginx' }] } }
 }

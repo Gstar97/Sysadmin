@@ -1,0 +1,96 @@
+---
+id: n7-m1-l1
+titulo: Qué es un contenedor
+minutos: 120
+objetivos:
+  - Explicar qué es un contenedor (un proceso aislado con namespaces y limitado con cgroups) y en qué se diferencia de una máquina virtual.
+  - Diferenciar imagen, contenedor y registro, y saber qué es el estándar OCI y dónde entran Docker, Podman y containerd.
+  - Comprobar en la terminal que un contenedor es un proceso del equipo con su propia vista de archivos, red y nombre, pero el mismo kernel.
+glosario: [imagen-contenedor, namespaces, cgroups, oci, registro-imagenes]
+verificado: 2026-12
+---
+
+import cvm from './contenedor-vm.svg?raw'
+import cvmDatos from './contenedor-vm.yaml'
+import ejConceptos from './ej-conceptos.yaml'
+import ejProceso from './ej-proceso.yaml'
+
+Una aplicación anda en la computadora de quien la programó y falla en el servidor: otra versión de Python, una biblioteca que falta, un archivo de configuración distinto. Instalar todo a mano en cada servidor, y que quede igual en todos, es un trabajo que nunca termina. Un **contenedor** empaqueta la aplicación con todo lo que necesita (sus bibliotecas, su versión de Python, sus archivos) y la corre igual en cualquier equipo que tenga un motor de contenedores. En el módulo 5.1 los viste como una opción frente a las máquinas virtuales; ahora se trata de usarlos.
+
+<AntesDeEmpezar>
+- Procesos y señales en Linux (lección 1.5.1) y servicios con systemd (lección 1.3.3).
+- Hipervisores y contenedores LXC (lecciones 5.1.1 y 5.2.2).
+- Puertos y protocolos (lección 2.3.2).
+</AntesDeEmpezar>
+
+## Máquina virtual o contenedor
+
+<DiagramaInteractivo datos={cvmDatos} svg={cvm} alt="A la izquierda, tres máquinas virtuales, cada una con su aplicación, sus bibliotecas y su sistema operativo con kernel propio, sobre un hipervisor y el hardware; cada una ocupa alrededor de 1 GB y arranca en un minuto. A la derecha, tres contenedores con solo la aplicación y sus bibliotecas, de unos 50 MB y que arrancan en un segundo, sobre un motor (Docker o Podman, con runc o crun) que usa namespaces y cgroups, y un único kernel de Linux compartido, sobre hardware o una VM. Abajo: la imagen es la plantilla, el contenedor es la imagen andando y el registro guarda las imágenes." />
+
+Una **máquina virtual** imita una computadora entera: tiene su kernel, arranca un sistema completo y hay que mantenerla como cualquier servidor. Un **contenedor** no imita nada: es un proceso común del equipo al que el kernel le muestra un mundo recortado. Por eso:
+
+| | Máquina virtual | Contenedor |
+| --- | --- | --- |
+| Qué tiene adentro | Sistema operativo completo, con kernel | La aplicación y sus bibliotecas |
+| Tamaño típico | Gigas | Decenas o cientos de MB |
+| Arranque | Un minuto | Un segundo |
+| Aislamiento | Fuerte: otro kernel | Más débil: comparten el kernel |
+| Sistema invitado | Cualquiera (Windows en Linux, por ejemplo) | El mismo tipo de kernel: contenedores de Linux sobre Linux |
+
+No compiten: en la práctica los contenedores corren casi siempre **dentro** de máquinas virtuales. La VM separa clientes o áreas con un aislamiento fuerte; los contenedores empaquetan y mueven las aplicaciones de adentro.
+
+## Cómo aísla el kernel
+
+Dos piezas del kernel de Linux hacen todo el trabajo:
+
+- **Namespaces**: cada uno le da al proceso su propia versión de algo. Con el de procesos (PID), el contenedor ve solo sus procesos y el suyo es el número 1. Con el de red, tiene sus placas y su IP. Con el de montajes, ve sus propios archivos. Con el de UTS, su propio nombre de equipo. Con el de usuarios, su root puede ser un usuario común afuera (Podman sin root, lección 7.1.6).
+- **cgroups** (grupos de control): limitan cuánta CPU, memoria y disco puede usar ese grupo de procesos. Un contenedor con 256 MB de límite que pide más es terminado por el kernel (OOM), sin afectar al resto del equipo.
+
+El kernel es **uno solo**, el del equipo. Eso explica lo bueno (no hay un sistema que arrancar, por eso es liviano) y lo malo (una falla de seguridad del kernel afecta a todos los contenedores, y un contenedor de Windows no puede correr sobre Linux).
+
+## Imagen, contenedor y registro
+
+- La **imagen** es la plantilla: los archivos que va a ver el contenedor, guardados en **capas** de solo lectura, más la configuración (qué programa arrancar, qué puerto usa, con qué usuario). Se identifica con un nombre y una etiqueta: `nginx:1.31`, `postgres:18`.
+- El **contenedor** es una imagen andando. Le suma una capa propia donde escribe; cuando el contenedor se borra, esa capa se va con él.
+- El **registro** guarda y distribuye las imágenes. Docker Hub es el más conocido (las imágenes "oficiales" como `nginx` o `postgres` están ahí); también están el de GitHub (`ghcr.io`), el de cada nube y los privados de cada empresa.
+
+<Emparejar ejercicio={ejConceptos} />
+
+## Docker, Podman y el estándar OCI
+
+**Docker** popularizó los contenedores en 2013 y sigue siendo la herramienta más usada para armarlos y correrlos en un servidor o una notebook. Por debajo, Docker usa **containerd** (que maneja imágenes y contenedores) y **runc** (que los arranca). **Podman**, de Red Hat, hace lo mismo sin un servicio corriendo de fondo y sin necesitar root; en Rocky Linux y RHEL es el que viene con el sistema. **Kubernetes** (módulo 7.2) usa containerd o CRI-O.
+
+Todos se entienden entre sí porque siguen el estándar **OCI** (Open Container Initiative): el formato de las imágenes y la forma de correrlas. Una imagen armada con Docker anda en Podman y en Kubernetes sin cambios.
+
+## Un contenedor por dentro y por fuera
+
+En la terminal vas a arrancar un nginx en un contenedor y a mirarlo desde los dos lados: desde el equipo es un proceso más; desde adentro, un Debian con su propio nombre. El kernel, en cambio, es el mismo.
+
+<Terminal ejercicio={ejProceso} />
+
+<EnSimple>
+Un contenedor es un programa del equipo al que el kernel le muestra solo sus archivos, su red y sus procesos (namespaces) y le pone un límite de recursos (cgroups). No trae kernel propio: por eso es liviano y arranca al instante, pero aísla menos que una máquina virtual. Se crea a partir de una imagen (la plantilla), que se baja de un registro. Docker, Podman y Kubernetes usan el mismo formato de imagen, así que lo que armás una vez anda en todos lados.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Tratar al contenedor como una VM">
+    Entrar con docker exec, instalar paquetes a mano y cambiar la configuración adentro. Al recrear el contenedor (para actualizar la imagen, por ejemplo) todo eso se pierde. Lo que tiene que estar, va en la imagen (Dockerfile) o en un volumen.
+  </ErrorComun>
+  <ErrorComun titulo="Guardar datos adentro del contenedor">
+    La capa donde escribe el contenedor se borra con él. Una base de datos sin volumen pierde todo en el primer docker rm (es el caso real de este módulo).
+  </ErrorComun>
+  <ErrorComun titulo="Creer que aísla igual que una VM">
+    Todos los contenedores comparten el kernel. Para separar clientes o datos sensibles, cada grupo va en su propia máquina virtual; y adentro, contenedores sin root y con el mínimo de permisos.
+  </ErrorComun>
+  <ErrorComun titulo="Usar la etiqueta latest">
+    nginx:latest hoy es una versión y mañana otra: el mismo comando da resultados distintos. Se fija la versión (nginx:1.31) y se actualiza a propósito.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- Contenedor: proceso aislado con namespaces (procesos, red, archivos, nombre, usuarios) y limitado con cgroups (CPU, memoria).
+- Comparte el kernel del equipo: es liviano y rápido, pero aísla menos que una VM. En la práctica, contenedores dentro de VMs.
+- Imagen: plantilla en capas de solo lectura. Contenedor: imagen andando con una capa propia que se borra con él. Registro: guarda imágenes.
+- Docker (containerd y runc), Podman (sin servicio y sin root) y Kubernetes siguen el estándar OCI.
+- Desde el equipo, el contenedor se ve con ps; desde adentro, tiene su propio sistema de archivos y nombre.
+</Resumen>

@@ -1,0 +1,97 @@
+tipo: terminal
+shell: bash
+titulo: Un contenedor es un proceso
+descripcion: >-
+  srv01 (Rocky Linux 10) ya tiene Docker instalado y tu usuario está en el grupo docker. La imagen
+  nginx:1.31 ya está bajada.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  docker:
+    grupo: [ana]
+    imagenes: [nginx:1.31]
+pasos:
+  - consigna: >-
+      Arrancá un contenedor llamado web con la imagen nginx:1.31, en segundo plano, que publique el
+      puerto 80 del contenedor en el 8080 del equipo. Probalo con curl y mirá la lista de
+      contenedores.
+    verificar:
+      - { docker_contenedor: web, estado: running, imagen: "nginx:1.31", puerto: "8080:80" }
+      - { salida_contiene: "Welcome to nginx" }
+    pistas:
+      - "docker run -d --name web -p 8080:80 nginx:1.31: -d lo deja en segundo plano y -p equipo:contenedor publica el puerto."
+      - "curl -s localhost:8080 y docker ps"
+    solucion:
+      - docker run -d --name web -p 8080:80 nginx:1.31
+      - docker ps
+      - curl -s localhost:8080
+    explicacion: >-
+      docker run creó un contenedor a partir de la imagen y arrancó su programa principal (nginx).
+      El número largo que devolvió es el ID del contenedor; docker ps muestra los primeros 12
+      caracteres. En PORTS se ve la publicación: lo que llega al 8080 del equipo va al 80 del
+      contenedor.
+  - consigna: >-
+      Buscá ese nginx entre los procesos del equipo, con ps, y compará su número de proceso con el
+      que dice docker inspect -f '{{.State.Pid}}' web.
+    verificar:
+      - { comando_usado: ps }
+      - { salida_contiene: "nginx: master process" }
+    pistas:
+      - "ps -ef | grep nginx"
+      - "docker inspect -f '{{.State.Pid}}' web muestra el PID del proceso principal del contenedor, visto desde el equipo."
+    solucion:
+      - docker inspect -f '{{.State.Pid}}' web
+      - ps -ef | grep nginx
+    explicacion: >-
+      El contenedor no es una máquina aparte: su nginx es un proceso más del equipo, con un PID
+      común, que se ve con ps como cualquier otro. Lo distinto es lo que ese proceso puede ver, que
+      es lo que muestra el paso siguiente.
+  - consigna: >-
+      Ahora compará adentro y afuera: nombre de equipo, versión del kernel (uname -r) y
+      /etc/os-release, primero en srv01 y después en el contenedor con docker exec (terminá con el
+      os-release del contenedor).
+    verificar:
+      - { comando_usado: uname }
+      - { comando_usado: os-release }
+      - { salida_contiene: "Debian GNU/Linux 13" }
+    pistas:
+      - "docker exec web hostname, docker exec web cat /etc/os-release y docker exec web uname -r"
+      - "Después lo mismo sin docker exec: hostname, cat /etc/os-release, uname -r"
+    solucion:
+      - hostname
+      - uname -r
+      - cat /etc/os-release
+      - docker exec web hostname
+      - docker exec web uname -r
+      - docker exec web cat /etc/os-release
+    explicacion: >-
+      Adentro, el nombre del equipo es el ID del contenedor y los archivos son los de un Debian 13
+      (los de la imagen), aunque el equipo es un Rocky Linux. Eso es el aislamiento de los
+      namespaces: el proceso ve su propio sistema de archivos, su propio nombre y su propia red. Pero
+      el kernel es el mismo en los dos lados: el contenedor no trae kernel propio, usa el del equipo.
+  - consigna: >-
+      Borrá el contenedor (está corriendo: tiene que ser a la fuerza) y fijate que la imagen sigue
+      en el equipo.
+    verificar:
+      - { docker_contenedor: web, existe: false }
+      - { docker_imagen: "nginx:1.31" }
+    pistas:
+      - "docker rm web no lo borra si está corriendo: docker rm -f web, o docker stop web y después docker rm web."
+      - "docker ps -a lista también los parados; docker images, las imágenes."
+    solucion:
+      - docker rm -f web
+      - docker ps -a
+      - docker images
+    explicacion: >-
+      El contenedor desapareció, con todo lo que se hubiera escrito adentro. La imagen quedó: es la
+      plantilla, y de ella se pueden crear todos los contenedores que haga falta. Por eso lo que
+      importa guardar (datos, configuración) no va dentro del contenedor: va en volúmenes, que se ven
+      en la lección 7.1.4.
