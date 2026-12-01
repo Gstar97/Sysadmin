@@ -686,7 +686,11 @@ function richMatches(r: RichRule, port: number, proto: 'tcp' | 'udp', src: strin
   return true
 }
 
+/** Puertos que se abren sin pasar por el firewall (los que publica Docker). */
+export const INBOUND_BYPASS: ((target: System, port: number, proto: 'tcp' | 'udp') => boolean)[] = []
+
 export function inbound(target: System, port: number, proto: 'tcp' | 'udp', src: string): 'ok' | 'reject' | 'drop' {
+  if (INBOUND_BYPASS.some((f) => f(target, port, proto))) return 'ok'
   if (target.services.get('firewalld')?.active) {
     const fw = target.firewall
     const rich = fw.richRules.map((t) => parseRichRule(t)).filter((x): x is { rule: RichRule; text: string } => 'rule' in x).map((x) => x.rule)

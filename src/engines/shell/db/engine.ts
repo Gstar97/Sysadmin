@@ -123,11 +123,15 @@ export interface Session {
 const SERVERS = new WeakMap<System, Map<DbKind, DbServer>>()
 
 export function versionOf(sys: System, kind: DbKind): string {
+  const c = sys.containerInfo?.versions
+  if (c && kind === 'mariadb' && c.mariadb) return `${c.mariadb}-MariaDB-ubu2404`
+  if (c && kind === 'postgres' && c.postgres) return `${c.postgres} (Debian ${c.postgres}-1.pgdg130+1)`
   if (kind === 'mariadb') return sys.distro === 'rocky' ? '10.11.11-MariaDB' : '11.8.6-MariaDB-5ubuntu0.1'
   return sys.distro === 'rocky' ? '16.10' : '18.3 (Ubuntu 18.3-1)'
 }
 
 export function pgMajor(sys: System): string {
+  if (sys.containerInfo?.versions.postgres) return sys.containerInfo.versions.postgres.split('.')[0]
   return sys.distro === 'rocky' ? '16' : '18'
 }
 
@@ -150,6 +154,18 @@ export function dbServer(sys: System, kind: DbKind): DbServer {
     m.set(kind, s)
   }
   return s
+}
+
+/** Un contenedor nuevo que monta el volumen de datos de otro: el servidor (con sus bases) pasa a él. */
+export function attachServer(sys: System, kind: DbKind, server: DbServer) {
+  let m = SERVERS.get(sys)
+  if (!m) {
+    m = new Map()
+    SERVERS.set(sys, m)
+  }
+  server.sys = sys
+  server.loaded = undefined
+  m.set(kind, server)
 }
 
 export function hasServer(sys: System, kind: DbKind): DbServer | undefined {
@@ -1286,10 +1302,12 @@ function explainPg(sess: Session, query: string, analyze: boolean): Result {
 // ---------------------------------------------------------------------------------------
 
 export function pgDataDir(sys: System): string {
+  if (sys.containerInfo?.pgdata) return sys.containerInfo.pgdata
   return sys.distro === 'rocky' ? '/var/lib/pgsql/data' : `/var/lib/postgresql/${pgMajor(sys)}/main`
 }
 
 export function pgConfDir(sys: System): string {
+  if (sys.containerInfo?.pgdata) return sys.containerInfo.pgdata
   return sys.distro === 'rocky' ? '/var/lib/pgsql/data' : `/etc/postgresql/${pgMajor(sys)}/main`
 }
 

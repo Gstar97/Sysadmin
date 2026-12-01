@@ -21,6 +21,19 @@ const fileSpecSchema = z.union([
 
 const fsKind = z.enum(['xfs', 'ext4', 'vfat', 'swap'])
 
+/** Qué hace la aplicación de una imagen construida con docker build (para los ejercicios). */
+export const appSpecSchema = z.strictObject({
+  puerto: z.number().int(),
+  cuerpo: z.string().optional(),
+  tipo_contenido: z.string().optional(),
+  base_de_datos: z.string().optional(),
+  requiere: z.array(z.string()).optional(),
+  memoria_mb: z.number().optional(),
+  salud: z.string().optional(),
+  arranque: z.array(z.string()).optional(),
+  error_base: z.string().optional(),
+})
+
 const stateShape = {
   distro: z.enum(['rocky', 'ubuntu']).default('rocky'),
   hostname: z.string().default('servidor'),
@@ -486,6 +499,41 @@ const stateShape = {
         .optional(),
     })
     .optional(),
+  /** Docker ya instalado y corriendo en este equipo, con lo que había de antes. */
+  docker: z
+    .strictObject({
+      /** Si el servicio está corriendo (si no, queda instalado y parado). */
+      activo: z.boolean().default(true),
+      /** Usuarios que ya están en el grupo docker. */
+      grupo: z.array(z.string()).default([]),
+      /** Imágenes ya bajadas (del catálogo: nginx:1.31, postgres:17...). */
+      imagenes: z.array(z.string()).default([]),
+      volumenes: z.array(z.string()).default([]),
+      redes: z.array(z.string()).default([]),
+      /** Qué hace la imagen que se construye desde cada carpeta (docker build CARPETA). */
+      apps: z.record(z.string(), appSpecSchema).default({}),
+      contenedores: z
+        .array(
+          z.strictObject({
+            nombre: z.string(),
+            imagen: z.string(),
+            /** Como -p: "8080:80". */
+            puertos: z.array(z.string()).default([]),
+            /** Como -v: "datos:/var/lib/postgresql" o "/srv/web:/usr/share/nginx/html:ro". */
+            volumenes: z.array(z.string()).default([]),
+            entorno: z.record(z.string(), z.string()).default({}),
+            red: z.string().optional(),
+            reinicio: z.string().default('no'),
+            comando: z.array(z.string()).optional(),
+            memoria: z.string().optional(),
+            /** Comandos que se corren adentro después de arrancarlo (para dejar datos cargados). */
+            al_iniciar: z.array(z.string()).default([]),
+            estado: z.enum(['running', 'exited']).default('running'),
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
   /** Repositorios de Git que ya existen en este equipo, con su historia. */
   git: z
     .strictObject({
@@ -863,6 +911,35 @@ const singleCheckSchema = z.union([
     hook: z.string().optional(),
     sin_rama: z.string().optional(),
   }),
+  /** Un contenedor de Docker de este equipo y cómo está armado. */
+  z.strictObject({
+    docker_contenedor: z.string(),
+    existe: z.boolean().default(true),
+    estado: z.enum(['running', 'exited', 'created', 'restarting']).optional(),
+    imagen: z.string().optional(),
+    /** Puerto publicado como en -p: "8080:80" o "127.0.0.1:8080:80". */
+    puerto: z.string().optional(),
+    /** Volumen con nombre montado (opcionalmente en una ruta: "datos:/var/lib/postgresql"). */
+    monta_volumen: z.string().optional(),
+    /** Carpeta del host montada: "/srv/web:/usr/share/nginx/html". */
+    monta_carpeta: z.string().optional(),
+    red: z.string().optional(),
+    reinicio: z.string().optional(),
+    salud: z.enum(['healthy', 'unhealthy', 'starting']).optional(),
+    /** Variable de entorno: "CLAVE" (que exista) o "CLAVE=valor". */
+    variable: z.string().optional(),
+    /** Usuario con el que corre el proceso (--user o USER de la imagen). */
+    corre_como: z.string().optional(),
+    memoria_mb: z.number().optional(),
+    /** Al menos estos reinicios (RestartCount). */
+    reinicios_min: z.number().int().optional(),
+  }),
+  /** Una imagen de Docker en este equipo (por referencia: nginx:1.31, tienda:1.0). */
+  z.strictObject({ docker_imagen: z.string(), existe: z.boolean().default(true), corre_como: z.string().optional(), puerto: z.string().optional(), capas_max: z.number().int().optional(), tamano_max_mb: z.number().optional(), base: z.string().optional() }),
+  /** Un volumen de Docker de este equipo. */
+  z.strictObject({ docker_volumen: z.string(), existe: z.boolean().default(true), en_uso: z.boolean().optional() }),
+  /** Una red de Docker de este equipo y los contenedores conectados. */
+  z.strictObject({ docker_red: z.string(), existe: z.boolean().default(true), contenedores: z.array(z.string()).default([]) }),
   /** Prometheus de este equipo: un objetivo (host:puerto) en la configuración cargada y su estado. */
   z.strictObject({ prometheus_objetivo: z.string(), estado: z.enum(['up', 'down']).optional(), job: z.string().optional() }),
   /** Prometheus de este equipo: una regla de alerta cargada y su estado. */

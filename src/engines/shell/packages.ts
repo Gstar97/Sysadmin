@@ -1216,6 +1216,7 @@ const common: Record<string, PackageInfo> = {
   coreutils: { summary: 'A set of basic GNU tools commonly used in shell scripts', version: '9.5' },
   sudo: { summary: 'Allows restricted root access for specified users', version: '1.9.15' },
   curl: { summary: 'A utility for getting files from remote servers', version: '8.9.1', commands: ['curl'] },
+  'ca-certificates': { summary: 'Common CA certificates', version: '20240203' },
   wget: { summary: 'A utility for retrieving files using the HTTP or FTP protocols', version: '1.24.5', commands: ['wget'] },
   nano: { summary: 'A small text editor', version: '8.1', commands: ['nano'] },
   git: { summary: 'Fast Version Control System', version: '2.47.1', commands: ['git'] },

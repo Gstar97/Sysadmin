@@ -12,7 +12,7 @@ const binDir = (c: string) => COMMANDS.get(c)?.path ?? (SBIN.has(c) ? '/usr/sbin
 
 /** Paquete dueño de los comandos básicos del sistema (rpm -qf, dpkg -S): [Rocky, Ubuntu, versión]. */
 const BASE_OWNERS: [string[], string, string, string][] = [
-  [['ls', 'cp', 'mv', 'rm', 'mkdir', 'rmdir', 'cat', 'touch', 'chmod', 'chown', 'chgrp', 'ln', 'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr', 'tee', 'stat', 'du', 'df', 'date', 'echo', 'printf', 'basename', 'dirname', 'realpath', 'id', 'whoami', 'pwd', 'env', 'nl', 'true', 'false', 'sleep', 'base64', 'od', 'test', 'nproc', 'uname', 'groups', 'who', 'readlink'], 'coreutils', 'coreutils', '9.5'],
+  [['ls', 'cp', 'mv', 'rm', 'mkdir', 'rmdir', 'cat', 'touch', 'chmod', 'chown', 'chgrp', 'ln', 'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr', 'tee', 'stat', 'du', 'df', 'date', 'echo', 'printf', 'basename', 'dirname', 'realpath', 'id', 'whoami', 'pwd', 'env', 'nl', 'true', 'false', 'sleep', 'base64', 'od', 'test', 'nproc', 'uname', 'groups', 'who', 'readlink', 'install'], 'coreutils', 'coreutils', '9.5'],
   [['grep'], 'grep', 'grep', '3.11'],
   [['sed'], 'sed', 'sed', '4.9'],
   [['awk', 'gawk'], 'gawk', 'gawk', '5.3.0'],
@@ -86,6 +86,9 @@ function aptHistory(sys: System, cmd: string, action: string, items: string[]) {
 export const REPO_GATES: Record<string, { repo: string; ok: (sys: System) => boolean }> = {}
 const gated = (sys: System, n: string) => !!REPO_GATES[n] && !REPO_GATES[n].ok(sys)
 
+/** Archivos .repo que se pueden agregar con "dnf config-manager --add-repo URL": URL → [archivo, contenido]. */
+export const REPO_URLS: Record<string, [string, string]> = {}
+
 /** Paquetes que en la familia Red Hat vienen del repositorio EPEL. */
 const EPEL_ONLY = new Set(['htop', 'ncdu', 'nethogs', 'certbot', 'python3-certbot-nginx', 'python3-certbot-apache', 'testssl'])
 
@@ -143,6 +146,33 @@ register(['dnf', 'yum'], {
       return true
     }
     switch (verb) {
+      case 'config-manager': {
+        if (needRoot()) return 1
+        const i = ctx.args.findIndex((a) => a === '--add-repo' || a.startsWith('--add-repo='))
+        if (i < 0) {
+          // --set-enabled / --enable: los repositorios del laboratorio ya están habilitados.
+          return 0
+        }
+        const url = ctx.args[i].includes('=') ? ctx.args[i].slice(11) : ctx.args[i + 1]
+        if (!url) {
+          ctx.err('Error: argument --add-repo: expected one argument\n')
+          return 1
+        }
+        ctx.out(`Adding repo from: ${url}\n`)
+        const known = REPO_URLS[url]
+        if (known) {
+          if (!sys.internet) {
+            ctx.err(`Curl error (6): Couldn't resolve host name for ${url} [Could not resolve host: ${url.replace(/^\w+:\/\/([^/]+).*$/, '$1')}]\nError: Configuration of repo failed\n`)
+            return 1
+          }
+          sys.vfs.writeFile(`/etc/yum.repos.d/${known[0]}`, known[1], ROOT_CRED)
+          return 0
+        }
+        // Una URL que no es un .repo: dnf arma uno con esa dirección como baseurl.
+        const id = url.replace(/^\w+:\/\//, '').replace(/[/:]/g, '_')
+        sys.vfs.writeFile(`/etc/yum.repos.d/${id}.repo`, `[${id}]\nname=created by dnf config-manager from ${url}\nbaseurl=${url}\nenabled=1\n`, ROOT_CRED)
+        return 0
+      }
       case 'install':
         if (needRoot()) return 1
         if (!names.length) {
@@ -317,7 +347,8 @@ register(['apt', 'apt-get'], {
       case 'install': {
         if (lockError()) return 100
         ctx.out('Reading package lists... Done\nBuilding dependency tree... Done\nReading state information... Done\n')
-        const missing = names.filter((n) => !sys.catalog[n] || gated(sys, n))
+        // En un contenedor recién creado no hay lista de paquetes: sin apt-get update no encuentra nada.
+        const missing = names.filter((n) => sys.aptListsEmpty || !sys.catalog[n] || gated(sys, n))
         if (missing.length) {
           ctx.err(`E: Unable to locate package ${missing[0]}\n`)
           return 100

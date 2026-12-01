@@ -197,6 +197,11 @@ export class Shell {
   /** Para los niveles abiertos con ssh: el nombre con el que se conectó (para "Connection to X closed."). */
   private remoteStack: (string | undefined)[]
   private userStack: string[]
+  /**
+   * Los grupos de cada nivel, tomados la primera vez que se usan: como en Linux, si agregan a la
+   * persona a un grupo, la sesión abierta no lo tiene hasta que vuelva a entrar (o use newgrp).
+   */
+  private groupStack: (number[] | undefined)[] = [undefined]
   /** Profundidad de los niveles abiertos por "ssh servidor comando" (no se cierran desde adentro). */
   private oneShotFloor: number[] = []
   private cwdStack: string[]
@@ -279,7 +284,15 @@ export class Shell {
     this.vars.set('PWD', v)
   }
   get cred(): Cred {
-    return this.sys.credFor(this.user)
+    const c = this.sys.credFor(this.user)
+    if (c.uid === 0) return c
+    const i = this.groupStack.length - 1
+    const g = this.groupStack[i]
+    if (!g) {
+      this.groupStack[i] = c.groups
+      return c
+    }
+    return { ...c, groups: g }
   }
   get home(): string {
     return this.sys.users.get(this.user)?.home ?? '/'
@@ -310,20 +323,30 @@ export class Shell {
   /** Cambia de usuario (sudo -i, su -). */
   pushUser(user: string, login = true) {
     const home = this.sys.users.get(user)?.home ?? '/'
+    this.exitStack.push(undefined)
     this.sysStack.push(this.sys)
     this.remoteStack.push(undefined)
     this.userStack.push(user)
+    this.groupStack.push(undefined)
     this.cwdStack.push(login ? home : this.cwd)
     this.umask = user === 'root' ? 0o022 : 0o002
     this.resetEnv()
   }
 
-  /** Abre una sesión en otro servidor (ssh). */
-  pushHost(sys: System, user: string, label: string) {
+  /** Qué hacer al cerrar cada nivel (un contenedor de docker run -it se detiene al salir). */
+  private exitStack: ((() => void) | undefined)[] = [undefined]
+
+  /**
+   * Abre una sesión en otro servidor (ssh) o adentro de un contenedor (docker exec -it): con
+   * label vacío no se anuncia "Connection to X closed." al salir, y onExit se llama al cerrarla.
+   */
+  pushHost(sys: System, user: string, label: string, onExit?: () => void, cwd?: string) {
+    this.exitStack.push(onExit)
     this.sysStack.push(sys)
     this.remoteStack.push(label)
     this.userStack.push(user)
-    this.cwdStack.push(sys.users.get(user)?.home ?? '/')
+    this.groupStack.push(undefined)
+    this.cwdStack.push(cwd ?? sys.users.get(user)?.home ?? '/')
     this.umask = user === 'root' ? 0o022 : 0o002
     this.resetEnv()
     this.defaultAliases()
@@ -332,13 +355,16 @@ export class Shell {
   /** Cierra el nivel actual. Devuelve false si era el último, y el nombre del servidor si era una sesión ssh. */
   popUser(): false | { remote?: string } {
     if (this.userStack.length <= 1) return false
+    const onExit = this.exitStack.pop()
     const remote = this.remoteStack.pop()
     this.sysStack.pop()
     this.userStack.pop()
+    this.groupStack.pop()
     this.cwdStack.pop()
     this.umask = this.user === 'root' ? 0o022 : 0o002
     this.resetEnv()
     if (remote) this.defaultAliases()
+    onExit?.()
     return { remote }
   }
 
@@ -355,11 +381,13 @@ export class Shell {
   }
 
   /** Ejecuta una acción en otro servidor, como un usuario (ssh servidor comando, scp). */
-  async onHost<T>(sys: System, user: string, fn: () => Promise<T>): Promise<T> {
+  async onHost<T>(sys: System, user: string, fn: () => Promise<T>, cwd?: string): Promise<T> {
+    this.exitStack.push(undefined)
     this.sysStack.push(sys)
     this.remoteStack.push(undefined)
     this.userStack.push(user)
-    this.cwdStack.push(sys.users.get(user)?.home ?? '/')
+    this.groupStack.push(undefined)
+    this.cwdStack.push(cwd ?? sys.users.get(user)?.home ?? '/')
     this.oneShotFloor.push(this.userStack.length)
     sys.refreshVirtual()
     // Como ssh: el comando remoto arranca con el entorno del otro equipo, no con lo exportado acá.
@@ -374,25 +402,31 @@ export class Shell {
       this.vars = savedVars
       this.exported = savedExported
       this.oneShotFloor.pop()
+      this.exitStack.pop()
       this.sysStack.pop()
       this.remoteStack.pop()
       this.userStack.pop()
+      this.groupStack.pop()
       this.cwdStack.pop()
     }
   }
 
   /** Ejecuta una acción como otro usuario (sudo comando). */
   async asUser<T>(user: string, fn: () => Promise<T>): Promise<T> {
+    this.exitStack.push(undefined)
     this.sysStack.push(this.sys)
     this.remoteStack.push(undefined)
     this.userStack.push(user)
+    this.groupStack.push(undefined)
     this.cwdStack.push(this.cwd)
     try {
       return await fn()
     } finally {
+      this.exitStack.pop()
       this.sysStack.pop()
       this.remoteStack.pop()
       this.userStack.pop()
+      this.groupStack.pop()
       this.cwdStack.pop()
     }
   }
@@ -1165,8 +1199,13 @@ export class Shell {
     if (inPath && !inPath.binary) return this.runScript(inPath.path, name, args, io, true)
 
     const def = COMMANDS.get(name)
+    // Adentro de un contenedor solo están los programas de su imagen.
+    if (this.sys.commandSet && !this.sys.commandSet.has(name)) {
+      io.err(this.sys.containerInfo?.shell === 'sh' ? `sh: ${name}: not found\n` : `bash: ${name}: command not found\n`)
+      return 127
+    }
     if (def) {
-      const pkg = commandPackage(this.sys.distro, name, this.sys.installed)
+      const pkg = this.sys.commandSet ? undefined : commandPackage(this.sys.distro, name, this.sys.installed)
       if (pkg && !this.sys.installed.has(pkg)) {
         io.err(`bash: ${name}: command not found\n`)
         return 127

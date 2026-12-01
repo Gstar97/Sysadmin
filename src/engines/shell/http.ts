@@ -258,6 +258,9 @@ export function parseUrl(url: string): { scheme: 'http' | 'https'; host: string;
 
 const TLS_ORDER = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']
 
+/** Archivos públicos conocidos (claves GPG, archivos .repo): URL completa → contenido. */
+export const INTERNET_FILES: Record<string, string> = {}
+
 /** Certificados de los sitios de internet (genéricos y válidos). */
 const internetCerts = new Map<string, CertData[]>()
 function internetChain(host: string): CertData[] {
@@ -279,6 +282,20 @@ export function openSslVersion(sys: System): string {
 export type Reach = { target: System; localIp: string; clientIp: string; rtt: number } | { error: 'timeout' | 'noroute' | 'outside' }
 
 /**
+ * Puertos publicados de contenedores (docker run -p): una conexión al puerto del host la recibe
+ * el contenedor. Lo registra el motor de Docker.
+ */
+export const PORT_FORWARDS: ((host: System, port: number) => { sys: System; ip: string; port: number; via: string } | undefined)[] = []
+
+export function forwardOf(host: System, port: number): { sys: System; ip: string; port: number; via: string } | undefined {
+  for (const f of PORT_FORWARDS) {
+    const r = f(host, port)
+    if (r) return r
+  }
+  return undefined
+}
+
+/**
  * Cómo llega una conexión TCP desde un servidor a una IP y puerto: qué equipo la recibe, con qué
  * IP de origen, o por qué no llega (firewall que descarta o rechaza, sin ruta). "outside" es una
  * IP alcanzable que no es de ningún equipo del laboratorio (internet u otra red).
@@ -292,12 +309,19 @@ export function reach(from: System, ip: string, port: number, fromInternet = fal
     if (inbound(target, port, 'tcp', clientIp) !== 'ok') return { error: 'timeout' }
     return { target, localIp: target.ownIps().find((x) => !x.startsWith('127.')) ?? '127.0.0.1', clientIp, rtt: 0.04 }
   }
-  if (ip.startsWith('127.') || from.ownIps().includes(ip)) return { target: from, localIp: ip, clientIp: ip.startsWith('127.') ? '127.0.0.1' : ip, rtt: 0.00005 }
+  if (ip.startsWith('127.') || from.ownIps().includes(ip)) {
+    const f = forwardOf(from, port)
+    if (f && f.port === port) return { target: f.sys, localIp: f.ip, clientIp: f.via, rtt: 0.0001 }
+    return { target: from, localIp: ip, clientIp: ip.startsWith('127.') ? '127.0.0.1' : ip, rtt: 0.00005 }
+  }
   learnNeighbor(from, ip)
   const remote = hostByIp(from, ip)
   if (remote && remote !== from) {
     if (!routeTo(from, ip) && !reaches(from, ip)) return { error: 'timeout' }
     const clientIp = sourceIp(from, ip)
+    // Docker abre los puertos publicados por su cuenta (sin pasar por firewalld ni ufw).
+    const f = forwardOf(remote, port)
+    if (f && f.port === port) return { target: f.sys, localIp: f.ip, clientIp: f.via, rtt: 0.0007 }
     const fw = inbound(remote, port, 'tcp', clientIp)
     if (fw === 'reject') return { error: 'noroute' }
     if (fw === 'drop') return { error: 'timeout' }
@@ -323,7 +347,7 @@ export function fetchHttp(from: System, url: string, o: FetchOpts = {}): FetchRe
     if (r.error === 'timeout') return timeout()
     if (r.error === 'noroute') return { ok: false, code: 7, message: `Failed to connect to ${u.host} port ${u.port} after 1 ms: No route to host`, ip, port: u.port, stage: 'connect' }
     // Un sitio de internet o de otra red: responde algo genérico.
-    const body = from.sites[u.host] ?? from.sites[ip] ?? `<!doctype html>\n<html><head><title>${u.host}</title></head><body><h1>${u.host}</h1></body></html>\n`
+    const body = INTERNET_FILES[`${u.scheme}://${u.host}${u.path}`] ?? from.sites[u.host] ?? from.sites[ip] ?? `<!doctype html>\n<html><head><title>${u.host}</title></head><body><h1>${u.host}</h1></body></html>\n`
     const req: HttpRequest = { method: o.method ?? 'GET', scheme: u.scheme, host: u.host, port: u.port, path: u.path, headers: {}, body: '', clientIp: sourceIp(from, ip), localIp: ip }
     let tls: TlsInfo | undefined
     if (u.scheme === 'https') {

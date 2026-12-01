@@ -552,7 +552,7 @@ register('nginx', {
   path: '/usr/sbin',
   run(ctx) {
     if (ctx.args.includes('-v') || ctx.args.includes('-V')) {
-      ctx.err(`nginx version: nginx/${ctx.sys.distro === 'rocky' ? '1.26.3' : '1.28.3'}\n`)
+      ctx.err(`nginx version: nginx/${ctx.sys.containerInfo?.versions.nginx ?? (ctx.sys.distro === 'rocky' ? '1.26.3' : '1.28.3')}\n`)
       return 0
     }
     if (ctx.args.includes('-t') || ctx.args.includes('-T')) {

@@ -22,7 +22,7 @@ import {
   type Timer,
 } from '../units'
 import { ROOT_CRED } from '../vfs'
-import { entryPid, SERVICE_CHECKS } from './sysinfo'
+import { entryPid, SERVICE_CHECKS, SERVICE_STOPS } from './sysinfo'
 import { chronyStart, ntpSources } from '../kernel'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -316,6 +316,7 @@ function stopService(ctx: CommandContext, svc: Service) {
   svc.failed = false
   svc.since = Date.now()
   svc.pid = undefined
+  SERVICE_STOPS[svc.name]?.(ctx.sys)
   journal(ctx.sys, unit, `${unit}: Deactivated successfully.`)
   journal(ctx.sys, unit, `Stopped ${unit} - ${svc.description}.`)
 }

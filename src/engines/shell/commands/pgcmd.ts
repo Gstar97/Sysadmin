@@ -62,7 +62,24 @@ function parsePg(args: string[]): PgOpts {
     else if (a === '-F') o.vals.set('--format', take())
     else if ((m = /^-F(\w)$/.exec(a))) o.vals.set('--format', m[1])
     else if (a === '-t' || a === '--table') o.vals.set('--table', take())
-    else if (/^-[tAqxXwW]{2,}$/.test(a)) {
+    else if (/^-[tAqxXwW]+[cUdhf]$/.test(a)) {
+      // -tc "SELECT ...", -tAc: opciones juntas y la última lleva valor.
+      for (const f of a.slice(1, -1)) {
+        if (f === 't') o.tuplesOnly = true
+        else if (f === 'A') o.unaligned = true
+        else if (f === 'q') o.quiet = true
+        else if (f === 'x') o.expanded = true
+        else if (f === 'w') o.noPassword = true
+        else if (f === 'W') o.forcePassword = true
+      }
+      const v = take()
+      const last = a.at(-1)
+      if (last === 'c') o.command.push(v)
+      else if (last === 'U') o.user = v
+      else if (last === 'd') o.db = v
+      else if (last === 'h') o.host = v
+      else o.file = v
+    } else if (/^-[tAqxXwW]{2,}$/.test(a)) {
       // Opciones cortas juntas, como -tAqX (las que usan los scripts y los módulos de Ansible).
       for (const f of a.slice(1)) {
         if (f === 't') o.tuplesOnly = true

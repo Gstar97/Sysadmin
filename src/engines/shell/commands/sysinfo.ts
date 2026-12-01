@@ -19,6 +19,9 @@ function journalTime(ms: number): string {
 /** Comprobaciones extra al arrancar un servicio (por ejemplo, validar la configuración de nginx). */
 export const SERVICE_CHECKS: Record<string, (ctx: CommandContext) => string | undefined> = {}
 
+/** Lo que pasa al detener un servicio (por ejemplo, Docker para sus contenedores). */
+export const SERVICE_STOPS: Record<string, (sys: System) => void> = {}
+
 function parseSince(v: string): number | undefined {
   const now = Date.now()
   if (v === 'today') {

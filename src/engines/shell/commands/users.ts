@@ -31,6 +31,39 @@ register('whoami', {
   },
 })
 
+/** Los grupos que tiene la sesión actual (los de cuando entró, no los que figuran ahora en /etc/group). */
+function sessionGroups(ctx: CommandContext) {
+  const c = ctx.sh.cred
+  const u = ctx.sys.users.get(ctx.sh.user)
+  if (!u || c.uid === 0) return ctx.sys.groupsOf(ctx.sh.user).map((g) => ctx.sys.groups.get(g)!)
+  const ids = [u.gid, ...c.groups.filter((g) => g !== u.gid)]
+  return ids.map((gid) => ctx.sys.groupByGid(gid) ?? { name: String(gid), gid, members: [] }).filter((g, i, all) => all.findIndex((x) => x.gid === g.gid) === i)
+}
+
+register('newgrp', {
+  usage: 'newgrp [-] [GROUP]',
+  path: '/usr/bin',
+  run(ctx) {
+    const grp = ctx.args.filter((a) => a !== '-')[0]
+    if (grp) {
+      const g = ctx.sys.groups.get(grp)
+      if (!g) {
+        ctx.err(`newgrp: group '${grp}' does not exist\n`)
+        return 1
+      }
+      const u = ctx.sys.users.get(ctx.sh.user)
+      if (ctx.sh.cred.uid !== 0 && u && u.gid !== g.gid && !g.members.includes(ctx.sh.user)) {
+        ctx.out('Password: \n')
+        ctx.err('newgrp: failed to crypt password with previous salt: Invalid argument\n')
+        return 1
+      }
+    }
+    // Abre un shell nuevo con los grupos actualizados; "exit" vuelve al anterior.
+    ctx.sh.pushUser(ctx.sh.user, ctx.args.includes('-'))
+    return 0
+  },
+})
+
 register('id', {
   usage: 'id [OPTION]... [USER]',
   run(ctx) {
@@ -41,7 +74,7 @@ register('id', {
       ctx.err(`id: '${name}': no such user\n`)
       return 1
     }
-    const groups = ctx.sys.groupsOf(name).map((g) => ctx.sys.groups.get(g)!)
+    const groups = a.rest[0] ? ctx.sys.groupsOf(name).map((g) => ctx.sys.groups.get(g)!) : sessionGroups(ctx)
     if (a.flags.has('u')) ctx.out((a.flags.has('n') ? u.name : u.uid) + '\n')
     else if (a.flags.has('g')) ctx.out((a.flags.has('n') ? ctx.sys.groupName(u.gid) : u.gid) + '\n')
     else if (a.flags.has('G')) ctx.out(groups.map((g) => (a.flags.has('n') ? g.name : g.gid)).join(' ') + '\n')
@@ -59,7 +92,7 @@ register('groups', {
         ctx.err(`groups: '${n}': no such user\n`)
         return 1
       }
-      ctx.out((ctx.args.length ? `${n} : ` : '') + ctx.sys.groupsOf(n).join(' ') + '\n')
+      ctx.out((ctx.args.length ? `${n} : ` : '') + (ctx.args.length ? ctx.sys.groupsOf(n) : sessionGroups(ctx).map((g) => g.name)).join(' ') + '\n')
     }
     return 0
   },
@@ -725,6 +758,12 @@ register('getent', {
     const sel = key ? ls.filter((l) => (db === 'hosts' ? l.split(/\s+/).includes(key) : l.split(':')[0] === key)) : ls
     // hosts: primero /etc/hosts y después el DNS (lo que dice /etc/nsswitch.conf).
     if (db === 'hosts' && key && !sel.length) {
+      // En un contenedor, el DNS interno de Docker (127.0.0.11) conoce a los demás contenedores.
+      const inner = ctx.sys.containerDns?.(key)
+      if (inner) {
+        ctx.out(`${inner.padEnd(15)} ${key}\n`)
+        return 0
+      }
       const ip = ctx.sys.dns.length ? ctx.sys.dnsRecords[key] : undefined
       if (ip && ctx.sys.isReachable(ctx.sys.dns[0])) {
         ctx.out(`${ip.padEnd(15)} ${key}\n`)

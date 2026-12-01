@@ -56,6 +56,7 @@ import { verifyGit } from './git'
 import './ansible'
 import './diskimage'
 import './rsyslog'
+import { verifyDocker } from './docker'
 
 export { Shell, COMMANDS } from './shell'
 export { System } from './system'
@@ -223,6 +224,8 @@ function verifyOn(sys: System, sh: Shell, check: Exclude<BashCheck, { en: string
   if (gitResult) return gitResult
   const obsResult = verifyObservability(sys, check)
   if (obsResult) return obsResult
+  const dockerResult = verifyDocker(sys, check)
+  if (dockerResult) return dockerResult
   const backupResult = verifyBackup(sys, check)
   if (backupResult) return backupResult
   const cephResult = verifyCeph(sys, check)

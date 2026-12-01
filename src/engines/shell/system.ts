@@ -231,6 +231,25 @@ function macFor(seed: string): string {
 }
 
 /** El servidor simulado: archivos, cuentas, servicios, procesos, paquetes, red y registros. */
+/** Sitios públicos que resuelve el DNS del laboratorio cuando hay internet (repositorios, registros de imágenes). */
+export const PUBLIC_NAMES: Record<string, string> = {
+  'www.google.com': '142.250.78.4',
+  'github.com': '140.82.112.4',
+  'download.docker.com': '18.164.154.90',
+  'registry-1.docker.io': '98.85.153.80',
+  'hub.docker.com': '52.4.120.15',
+  'deb.debian.org': '151.101.2.132',
+  'archive.ubuntu.com': '185.125.190.81',
+  'dl-cdn.alpinelinux.org': '151.101.130.133',
+  'ghcr.io': '140.82.113.33',
+  'quay.io': '3.209.15.75',
+  'get.k3s.io': '104.21.32.1',
+  'get.helm.sh': '152.199.39.108',
+  'pkgs.k8s.io': '34.107.204.206',
+  'rpm.grafana.com': '34.120.177.193',
+  'apt.grafana.com': '34.120.177.193',
+}
+
 export class System {
   vfs = new VFS()
   distro: 'rocky' | 'ubuntu'
@@ -257,6 +276,18 @@ export class System {
   perf: PerfState = {}
   /** Reloj: desfase respecto de la hora real (segundos) y servidor NTP configurado. */
   clock = { offset: 0, synced: true, timezone: 'UTC' }
+  /**
+   * Si es un contenedor: los únicos programas que hay adentro (el resto da "command not found"),
+   * cómo resuelve nombres su DNS interno y de qué imagen salió.
+   */
+  commandSet?: Set<string>
+  /** En un contenedor de Debian o Ubuntu: todavía no se corrió apt-get update (la imagen no trae la lista). */
+  aptListsEmpty?: boolean
+  /** En un contenedor de Alpine: ya se bajó el índice de paquetes (apk update) y lo que se instaló con apk. */
+  apkIndex?: boolean
+  apkInstalled?: Set<string>
+  containerDns?: (name: string) => string | undefined
+  containerInfo?: { id: string; image: string; versions: Record<string, string>; os: string; shell: string; pgdata?: string }
   sysctl = new Map<string, string>()
   modules = new Set<string>()
   atJobs: { id: number; when: number; user: string; commands: string; queue: string }[] = []
@@ -526,7 +557,7 @@ export class System {
     for (const h of state.red.alcanzables) this.reachable.add(h)
     if (this.gateway) this.reachable.add(this.gateway)
     this.internet = state.red.internet
-    this.dnsRecords = { ...(state.red.internet ? { 'example.com': '93.184.215.14', 'google.com': '142.250.78.14', 'rockylinux.org': '104.21.27.229', 'ubuntu.com': '185.125.190.20' } : {}), ...state.red.registros_dns }
+    this.dnsRecords = { ...(state.red.internet ? { 'example.com': '93.184.215.14', 'google.com': '142.250.78.14', 'rockylinux.org': '104.21.27.229', 'ubuntu.com': '185.125.190.20', ...PUBLIC_NAMES } : {}), ...state.red.registros_dns }
     this.sites = state.red.sitios_web
     for (const [user, n] of Object.entries(state.faillock)) {
       this.faillock.set(user, Array.from({ length: n }, (_, i) => ({ when: Date.now() - (n - i) * 47_000, source: `192.168.56.${23 + i}` })))
@@ -808,6 +839,7 @@ export class System {
   }
 
   isCommandAvailable(cmd: string, packageOf: (c: string) => string | undefined): boolean {
+    if (this.commandSet) return this.commandSet.has(cmd)
     const pkg = packageOf(cmd)
     return !pkg || this.installed.has(pkg)
   }
@@ -867,6 +899,7 @@ export class System {
     } catch {
       // sin /etc/hosts
     }
+    if (this.containerDns) return this.containerDns(name)
     if (System.resolver) {
       const r = System.resolver(this, name)
       if (r !== null) return r
@@ -935,7 +968,7 @@ export class System {
     const osRelease =
       this.distro === 'rocky'
         ? 'NAME="Rocky Linux"\nVERSION="10.0 (Red Quartz)"\nID="rocky"\nID_LIKE="rhel centos fedora"\nVERSION_ID="10.0"\nPRETTY_NAME="Rocky Linux 10.0 (Red Quartz)"\n'
-        : 'PRETTY_NAME="Ubuntu 24.04.2 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nVERSION="24.04.2 LTS (Noble Numbat)"\nID=ubuntu\nID_LIKE=debian\n'
+        : 'PRETTY_NAME="Ubuntu 24.04.2 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nVERSION="24.04.2 LTS (Noble Numbat)"\nVERSION_CODENAME=noble\nID=ubuntu\nID_LIKE=debian\nHOME_URL="https://www.ubuntu.com/"\nSUPPORT_URL="https://help.ubuntu.com/"\nBUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"\nUBUNTU_CODENAME=noble\nLOGO=ubuntu-logo\n'
     const files: Record<string, string> = {
       '/etc/os-release': osRelease,
       '/etc/hostname': `${this.hostname}\n`,

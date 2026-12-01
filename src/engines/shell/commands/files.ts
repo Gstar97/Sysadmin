@@ -159,6 +159,69 @@ register('mkdir', {
   },
 })
 
+register('install', {
+  usage: 'install [-d] [-D] [-m MODO] [-o DUEÑO] [-g GRUPO] ORIGEN... DESTINO',
+  summary: '  -d  crea las carpetas  -D  crea las carpetas de arriba del destino  -m  permisos (por defecto 755)  -o/-g  dueño y grupo',
+  run(ctx) {
+    const a = parseArgs(ctx.args, { flags: { dir: ['d', 'directory'], parents: ['D'], verbose: ['v', 'verbose'] }, values: { mode: ['m', 'mode'], owner: ['o', 'owner'], group: ['g', 'group'] } })
+    const mode = a.values.has('mode') ? (applyChmod(a.values.get('mode')!, 0o755, true) ?? 0o755) : 0o755
+    const owner = a.values.get('owner')
+    const group = a.values.get('group')
+    const v = ctx.sys.vfs
+    const meta = (abs: string) => {
+      const node = v.stat(abs, ctx.sh.cred)
+      node.mode = mode
+      if (owner || group) {
+        const uid = owner ? (ctx.sys.users.get(owner)?.uid ?? Number(owner)) : node.uid
+        const gid = group ? (ctx.sys.groups.get(group)?.gid ?? Number(group)) : node.gid
+        v.chown(abs, uid, gid, ctx.sh.cred)
+      }
+    }
+    if (!a.rest.length) {
+      ctx.err("install: missing file operand\nTry 'install --help' for more information.\n")
+      return 1
+    }
+    let code = 0
+    if (a.flags.has('dir')) {
+      for (const d of a.rest) {
+        const abs = ctx.sh.resolve(d)
+        try {
+          v.mkdirp(abs, ctx.sh.cred, 0o755)
+          meta(abs)
+          if (a.flags.has('verbose')) ctx.out(`install: creating directory '${d}'\n`)
+        } catch (e) {
+          code = fsErr(ctx, e, 'cannot create directory', d)
+        }
+      }
+      return code
+    }
+    if (a.rest.length < 2) {
+      ctx.err(`install: missing destination file operand after '${a.rest[0]}'\nTry 'install --help' for more information.\n`)
+      return 1
+    }
+    const dest = ctx.sh.resolve(a.rest[a.rest.length - 1])
+    const srcs = a.rest.slice(0, -1)
+    if (a.flags.has('parents')) v.mkdirp(dest.slice(0, dest.lastIndexOf('/')) || '/', ctx.sh.cred, 0o755)
+    const destIsDir = v.exists(dest) && v.stat(dest, ctx.sh.cred).type === 'dir'
+    if (srcs.length > 1 && !destIsDir) {
+      ctx.err(`install: target '${a.rest[a.rest.length - 1]}' is not a directory\n`)
+      return 1
+    }
+    for (const src of srcs) {
+      const from = ctx.sh.resolve(src)
+      const to = destIsDir ? `${dest}/${basename(from)}` : dest
+      try {
+        v.writeFile(to, v.readFile(from, ctx.sh.cred), ctx.sh.cred)
+        meta(to)
+        if (a.flags.has('verbose')) ctx.out(`'${src}' -> '${to}'\n`)
+      } catch (e) {
+        code = fsErr(ctx, e, 'cannot install', src)
+      }
+    }
+    return code
+  },
+})
+
 register('rmdir', {
   usage: 'rmdir [OPTION]... DIRECTORY...',
   run(ctx) {

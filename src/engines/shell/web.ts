@@ -123,6 +123,7 @@ interface Loaded {
 const LOADED = new WeakMap<System, Loaded>()
 
 function nginxVersion(sys: System): string {
+  if (sys.containerInfo?.versions.nginx) return sys.containerInfo.versions.nginx
   return sys.distro === 'rocky' ? '1.26.3' : '1.28.3'
 }
 
