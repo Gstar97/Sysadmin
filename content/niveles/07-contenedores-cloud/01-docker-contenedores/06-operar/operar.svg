@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" font-family="system-ui, sans-serif" font-size="12">
+  <defs>
+    <marker id="op-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+  </defs>
+  <text x="430" y="22" text-anchor="middle" font-weight="700" font-size="12.5" fill="currentColor">Contenedores en producción: límites, reinicios, actualizaciones y sin root</text>
+  <g stroke="currentColor" stroke-width="1.1">
+    <rect x="20" y="40" width="400" height="170" rx="8" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="440" y="40" width="400" height="170" rx="8" fill="var(--warn-soft, #fbf0d0)"/>
+    <rect x="20" y="224" width="400" height="196" rx="8" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="440" y="224" width="400" height="196" rx="8" fill="var(--surface-2, #f1f3f6)"/>
+    <rect x="36" y="290" width="100" height="44" rx="6" fill="var(--surface, #fff)"/>
+    <rect x="166" y="290" width="100" height="44" rx="6" fill="var(--surface, #fff)"/>
+    <rect x="296" y="290" width="108" height="44" rx="6" fill="var(--surface, #fff)"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.3" fill="none" marker-end="url(#op-ar)">
+    <path d="M138 312 L164 312"/>
+    <path d="M268 312 L294 312"/>
+  </g>
+  <g fill="currentColor">
+    <text x="36" y="62" font-weight="700">Límites (cgroups)</text>
+    <g font-size="11">
+      <text x="36" y="84" font-family="ui-monospace, monospace">--memory 512m --cpus 1.5 --pids-limit 200</text>
+      <text x="36" y="106">Sin límite, un contenedor puede usar toda la memoria del equipo.</text>
+      <text x="36" y="124">Si pasa el de memoria, el kernel lo mata: Exited (137) y</text>
+      <text x="36" y="142">OOMKilled: true en docker inspect. La CPU, en cambio, se frena.</text>
+      <text x="36" y="166" font-family="ui-monospace, monospace">docker stats --no-stream</text>
+      <text x="36" y="188">muestra cuánto usa cada uno contra su límite.</text>
+    </g>
+    <text x="456" y="62" font-weight="700">Reinicios (--restart)</text>
+    <g font-size="11">
+      <text x="456" y="86"><tspan font-family="ui-monospace, monospace">no</tspan>: nunca (el valor por defecto)</text>
+      <text x="456" y="106"><tspan font-family="ui-monospace, monospace">on-failure[:5]</tspan>: si sale con error (hasta 5 veces)</text>
+      <text x="456" y="126"><tspan font-family="ui-monospace, monospace">unless-stopped</tspan>: siempre, salvo que lo pares vos</text>
+      <text x="456" y="146"><tspan font-family="ui-monospace, monospace">always</tspan>: siempre, también al arrancar Docker</text>
+      <text x="456" y="172">Entre intentos espera cada vez más. "Restarting (1)" en bucle:</text>
+      <text x="456" y="190">el problema está en docker logs, no en la política.</text>
+    </g>
+    <text x="36" y="246" font-weight="700">Actualizar sin perder datos</text>
+    <g font-size="11" text-anchor="middle">
+      <text x="86" y="308" font-weight="700">build + push</text>
+      <text x="86" y="324">registro privado</text>
+      <text x="216" y="308" font-weight="700">pull</text>
+      <text x="216" y="324">en el servidor</text>
+      <text x="350" y="308" font-weight="700">recrear</text>
+      <text x="350" y="324">mismo volumen</text>
+    </g>
+    <g font-size="11">
+      <text x="36" y="268">La imagen nueva reemplaza al contenedor; los datos quedan en el volumen.</text>
+      <text x="36" y="360">Antes: respaldo (pg_dump). Después: probar. Si falla, volver a la</text>
+      <text x="36" y="378">etiqueta anterior (por eso etiquetas fijas, no latest).</text>
+      <text x="36" y="400">Un registro sin HTTPS fuera de localhost: insecure-registries en</text>
+      <text x="36" y="414">/etc/docker/daemon.json (mejor, ponerle un certificado).</text>
+    </g>
+    <text x="456" y="246" font-weight="700">Podman sin root y Quadlet</text>
+    <g font-size="11">
+      <text x="456" y="268">Sin servicio de fondo; cada usuario con sus imágenes y contenedores</text>
+      <text x="456" y="286">en ~/.local/share/containers. Si alguien escapa, es ese usuario.</text>
+      <text x="456" y="304">No puede publicar puertos menores a 1024, y firewalld sí lo filtra.</text>
+      <text x="456" y="330" font-family="ui-monospace, monospace">~/.config/containers/systemd/web.container</text>
+      <text x="456" y="350" font-family="ui-monospace, monospace">systemctl --user daemon-reload</text>
+      <text x="456" y="368" font-family="ui-monospace, monospace">systemctl --user start web</text>
+      <text x="456" y="390" font-family="ui-monospace, monospace">loginctl enable-linger</text>
+      <text x="456" y="408">para que siga andando sin sesión abierta y arranque solo.</text>
+    </g>
+  </g>
+</svg>

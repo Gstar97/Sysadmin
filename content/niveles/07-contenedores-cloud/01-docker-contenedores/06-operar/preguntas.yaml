@@ -1,0 +1,77 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 2
+  enunciado: Un contenedor aparece todo el tiempo como "Restarting (137)" y docker inspect dice OOMKilled true. ¿Qué pasa?
+  opciones:
+    - { texto: "Pasa su límite de memoria y el kernel lo mata; la política de reinicio lo vuelve a levantar", correcta: true, explicacion: "137 = SIGKILL. Hay que ajustar el límite a lo que necesita (o arreglar la aplicación)." }
+    - { texto: "La política de reinicio está mal: hay que poner always", explicacion: "La política no es la causa." }
+    - { texto: "Falta una variable de entorno", explicacion: "Eso daría un error en docker logs y otro código." }
+    - { texto: "El disco está lleno", explicacion: "OOM es memoria." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué política de reinicio vuelve a levantar el contenedor después de reiniciar el equipo, pero respeta un docker stop?
+  opciones:
+    - { texto: "unless-stopped", correcta: true, explicacion: "La habitual para servicios." }
+    - { texto: "always", explicacion: "Vuelve incluso si lo habías parado a mano." }
+    - { texto: "on-failure", explicacion: "Solo si sale con error." }
+    - { texto: "no", explicacion: "Nunca lo reinicia." }
+- id: p03
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Qué pasa cuando un contenedor llega a su límite de --cpus?
+  opciones:
+    - { texto: "Se frena: recibe menos tiempo de CPU, pero sigue andando", correcta: true, explicacion: "La memoria mata; la CPU limita." }
+    - { texto: "El kernel lo mata", explicacion: "Eso pasa con la memoria." }
+    - { texto: "Docker lo reinicia", explicacion: "No." }
+    - { texto: "Usa la CPU de otro contenedor", explicacion: "No." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Querés actualizar postgres:17 a postgres:18 en un contenedor con su volumen. ¿Alcanza con cambiar la etiqueta y recrearlo?
+  opciones:
+    - { texto: "No: entre versiones mayores los datos no son compatibles; hay que migrar (pg_dump y restaurar, o pg_upgrade)", correcta: true, explicacion: "Cambiar la etiqueta sirve para versiones menores (17.6 a 17.7)." }
+    - { texto: "Sí, PostgreSQL convierte los datos al arrancar", explicacion: "No arranca con datos de otra versión mayor." }
+    - { texto: "Sí, si el volumen tiene nombre", explicacion: "El volumen no cambia el formato de los datos." }
+    - { texto: "No: hay que usar latest", explicacion: "No resuelve la migración." }
+- id: p05
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: "Desde otro servidor, ¿qué pasa?"
+  salida: |
+    $ docker pull 192.168.10.20:5000/equipo/web:1.0
+    Error response from daemon: Get "https://192.168.10.20:5000/v2/": http: server gave HTTP response to HTTPS client
+  opciones:
+    - { texto: "El registro no tiene HTTPS: hay que darle un certificado (o, en un laboratorio, declararlo en insecure-registries de daemon.json)", correcta: true, explicacion: "Docker solo acepta HTTP con localhost." }
+    - { texto: "La imagen no existe", explicacion: "Sería \"manifest unknown\"." }
+    - { texto: "Falta docker login", explicacion: "Sería un error de autenticación." }
+    - { texto: "El firewall bloquea el 5000", explicacion: "Llegó a conectarse: respondió por HTTP." }
+- id: p06
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué es cierto sobre Podman sin root? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "Cada usuario tiene sus imágenes y contenedores en su home", correcta: true, explicacion: "~/.local/share/containers/storage." }
+    - { texto: "No puede publicar puertos menores a 1024 sin cambiar un sysctl", correcta: true, explicacion: "net.ipv4.ip_unprivileged_port_start." }
+    - { texto: "firewalld filtra sus puertos publicados", correcta: true, explicacion: "Son conexiones comunes del usuario." }
+    - { texto: "Necesita el grupo docker", explicacion: "No hay servicio ni grupo." }
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Un servicio de Quadlet anda mientras estás conectado por SSH, pero se cae cuando salís. ¿Qué falta?
+  opciones:
+    - { texto: "loginctl enable-linger, para que el systemd del usuario siga andando sin sesión", correcta: true, explicacion: "Y además arranca con el equipo." }
+    - { texto: "systemctl --user enable", explicacion: "Con Quadlet no se puede: la unidad es generada." }
+    - { texto: "Restart=always", explicacion: "Reinicia si falla, pero no evita que se pare al cerrar la sesión." }
+    - { texto: "Correrlo con sudo", explicacion: "La idea es justamente no usar root." }
+- id: p08
+  tipo: opcion_multiple
+  dificultad: 3
+  enunciado: Después de systemctl --user daemon-reload, systemctl --user start web dice "Unit web.service not found". ¿Qué mirás?
+  opciones:
+    - { texto: "/usr/libexec/podman/quadlet --dryrun --user, que muestra si el generador rechazó el archivo (una clave mal escrita, por ejemplo)", correcta: true, explicacion: "Si el .container tiene un error, no se genera el servicio." }
+    - { texto: "docker ps", explicacion: "Es Podman, y el servicio ni se creó." }
+    - { texto: "systemctl status web (sin --user)", explicacion: "Es un servicio del usuario." }
+    - { texto: "Reinstalar podman", explicacion: "Casi seguro es el archivo." }

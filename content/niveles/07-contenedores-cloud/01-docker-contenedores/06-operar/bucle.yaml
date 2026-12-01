@@ -1,0 +1,109 @@
+tipo: troubleshooting
+titulo: El contenedor se reinicia en bucle
+descripcion: >-
+  Servidor Rocky Linux con Docker. La API de pedidos corre en un contenedor con
+  --restart unless-stopped. Desde ayer a la tarde, la tienda muestra errores 502 de a ratos y desde
+  hace una hora no responde. Cada decisión suma minutos.
+inicio: n1
+nodos:
+  n1:
+    situacion: >-
+      El proxy dice que no puede conectar con la API. Entrás al servidor.
+    evidencia:
+      - titulo: docker ps
+        contenido: |
+          CONTAINER ID   IMAGE           COMMAND                  CREATED      STATUS                          PORTS     NAMES
+          7c1d2e3f4a5b   pedidos:2.4.0   "gunicorn --bind 0.0…"   2 days ago   Restarting (137) 4 seconds ago            pedidos
+          1a2b3c4d5e6f   nginx:1.31      "/docker-entrypoint.…"   2 days ago   Up 2 days                       0.0.0.0:80->80/tcp   proxy
+    opciones:
+      - { texto: "Mirar los registros del contenedor y su estado con docker logs y docker inspect", ir_a: n_logs, minutos: 3 }
+      - texto: Reiniciar el servicio docker
+        ir_a: n_reinicio
+        minutos: 6
+        consecuencia: Se cortó también el proxy durante un minuto, y pedidos volvió a quedar en Restarting a los pocos segundos.
+      - texto: Cambiar la política a --restart always
+        ir_a: n1
+        minutos: 8
+        consecuencia: Recreaste el contenedor con otra política y sigue igual. La política decide si se vuelve a levantar, no por qué se cae.
+  n_reinicio:
+    situacion: Mismo estado que antes, con un minuto de caída total encima.
+    evidencia:
+      - titulo: docker ps
+        contenido: |
+          7c1d2e3f4a5b   pedidos:2.4.0   ...   Restarting (137) 2 seconds ago   pedidos
+    opciones:
+      - { texto: "Mirar docker logs y docker inspect", ir_a: n_logs, minutos: 3 }
+  n_logs:
+    situacion: >-
+      Los registros se cortan en seco cada vez, sin ningún error de la aplicación. El código de
+      salida es 137.
+    evidencia:
+      - titulo: docker logs --tail 4 pedidos
+        contenido: |
+          [2026-11-30 14:02:11 +0000] [1] [INFO] Starting gunicorn 23.0.0
+          [2026-11-30 14:02:11 +0000] [1] [INFO] Listening at: http://0.0.0.0:8000 (1)
+          [2026-11-30 14:02:11 +0000] [1] [INFO] Using worker: sync
+          [2026-11-30 14:02:12 +0000] [7] [INFO] Booting worker with pid: 7
+      - titulo: docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}} {{.HostConfig.Memory}}' pedidos
+        contenido: |
+          137 true 214 268435456
+    opciones:
+      - { texto: "Confirmar en el kernel quién lo mató y cuánta memoria usa la aplicación", ir_a: n_oom, minutos: 4 }
+      - texto: Buscar un error en el código de la aplicación
+        ir_a: n_logs
+        minutos: 15
+        consecuencia: "No hay ningún error: el proceso no llega a decir nada, lo terminan desde afuera. 137 es 128 + 9 (SIGKILL)."
+      - texto: Borrar el contenedor y crearlo sin --memory
+        ir_a: n_sinlimite
+        minutos: 5
+  n_sinlimite:
+    situacion: >-
+      Arranca y responde. A las dos horas, el monitoreo avisa que el servidor tiene la memoria al 97%
+      y swap en uso: la base de datos del mismo equipo empieza a andar lenta.
+    evidencia:
+      - titulo: docker stats --no-stream
+        contenido: |
+          NAME      CPU %   MEM USAGE / LIMIT     MEM %
+          pedidos   4.1%    5.6GiB / 7.5GiB       74.66%
+          proxy     0.0%    9.4MiB / 7.5GiB       0.12%
+    opciones:
+      - { texto: "Ponerle de nuevo un límite, pero acorde a lo que necesita, y averiguar por qué crece", ir_a: n_oom, minutos: 4 }
+  n_oom:
+    situacion: >-
+      El kernel lo dejó escrito. Y el cambio de ayer fue la versión 2.4.0, que carga el catálogo
+      completo en memoria al arrancar.
+    evidencia:
+      - titulo: sudo dmesg | tail -2
+        contenido: |
+          [273608.096000] gunicorn invoked oom-killer: gfp_mask=0xcc0(GFP_KERNEL), order=0, oom_score_adj=0
+          [273608.096000] Memory cgroup out of memory: Killed process 31842 (gunicorn) total-vm:571904kB, anon-rss:260096kB
+      - titulo: docker inspect -f '{{.Config.Image}}' pedidos; docker image ls pedidos
+        contenido: |
+          pedidos:2.4.0
+          REPOSITORY   TAG     IMAGE ID       CREATED      SIZE
+          pedidos      2.4.0   9e8d7c6b5a41   1 day ago    162MB
+          pedidos      2.3.2   4a5b6c7d8e9f   3 weeks ago  158MB
+    opciones:
+      - { texto: "Recrear el contenedor con --memory 512m (lo que pide la versión nueva, medido en pruebas), y avisar a desarrollo", ir_a: n_ok, minutos: 5 }
+      - texto: Volver a pedidos:2.3.2 con el mismo límite
+        ir_a: n_vuelta
+        minutos: 4
+  n_vuelta:
+    situacion: >-
+      Con la versión anterior anda: la tienda vuelve. Es una salida válida para recuperar el
+      servicio ya, pero la versión nueva sigue sin poder desplegarse.
+    evidencia:
+      - titulo: docker ps
+        contenido: |
+          4a5b6c7d8e9f   pedidos:2.3.2   ...   Up 2 minutes   pedidos
+    opciones:
+      - { texto: "Dejar la 2.3.2 andando y planificar la 2.4.0 con el límite que necesita", ir_a: n_ok, minutos: 3 }
+  n_ok:
+    final: exito
+    resumen: >-
+      La API queda andando con un límite que alcanza (o, mientras tanto, con la versión anterior).
+      La causa: la versión 2.4.0 necesita más memoria que los 256 MB del límite, el kernel la mataba
+      al cargar el catálogo (OOMKilled, código 137) y la política de reinicio la levantaba una y
+      otra vez. El orden de siempre: docker ps (estado y código), docker logs, docker inspect y, con
+      137, dmesg. El límite se ajusta a lo medido, no se saca: sin él, un contenedor puede dejar sin
+      memoria a todo el equipo.

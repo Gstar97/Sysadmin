@@ -1,0 +1,36 @@
+tipo: diagrama
+titulo: Operar contenedores
+puntos:
+  - id: limites
+    titulo: Límites
+    area: { x: 2.3, y: 9.3, ancho: 46.5, alto: 39.5 }
+    texto: >-
+      Por defecto un contenedor puede usar toda la CPU y la memoria del equipo: uno con una pérdida
+      de memoria se lleva puesto al resto. --memory y --cpus ponen el límite (con cgroups). Al pasar
+      el de memoria, el kernel mata el proceso: el contenedor sale con 137 y docker inspect dice
+      OOMKilled. El de CPU no mata: frena.
+  - id: reinicios
+    titulo: Políticas de reinicio
+    area: { x: 51.2, y: 9.3, ancho: 46.5, alto: 39.5 }
+    texto: >-
+      Con --restart Docker vuelve a levantar el contenedor si el proceso termina. unless-stopped es
+      lo habitual para servicios: vuelve después de un error o de reiniciar el equipo, pero respeta
+      un docker stop. Una política de reinicio no arregla nada: un contenedor en "Restarting" una y
+      otra vez tiene un problema que está en sus registros.
+  - id: actualizar
+    titulo: Actualizar
+    area: { x: 2.3, y: 52.1, ancho: 46.5, alto: 45.6 }
+    texto: >-
+      La imagen nueva se construye y se sube a un registro (privado, en una empresa), el servidor la
+      baja y se recrea el contenedor con el mismo volumen. Antes se respalda y después se prueba. Con
+      etiquetas fijas, volver atrás es correr la etiqueta anterior. Un registro solo con HTTP fuera de
+      localhost obliga a declararlo en insecure-registries de daemon.json; lo correcto es darle un
+      certificado.
+  - id: podman
+    titulo: Podman y Quadlet
+    area: { x: 51.2, y: 52.1, ancho: 46.5, alto: 45.6 }
+    texto: >-
+      Podman corre contenedores sin servicio de fondo y sin root: si alguien escapa del contenedor,
+      es un usuario común. Para que un contenedor sea un servicio, Quadlet lee un archivo .container y
+      genera la unidad de systemd. Con loginctl enable-linger, los servicios del usuario siguen andando
+      sin sesión abierta y arrancan con el equipo.

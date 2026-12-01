@@ -1,0 +1,8 @@
+- { id: t1, frente: "Límites de un contenedor", dorso: "--memory 512m (si lo pasa: OOMKilled, 137, dmesg \"Memory cgroup out of memory\"), --cpus 1.5 (frena), --pids-limit 200. docker stats para medir." }
+- { id: t2, frente: "Políticas de reinicio", dorso: "no (por defecto), on-failure[:N] (si falla), unless-stopped (siempre salvo docker stop), always (siempre)." }
+- { id: t3, frente: "Restarting en bucle", dorso: "docker ps (código) → docker logs → docker inspect (OOMKilled, RestartCount) → con 137, dmesg. La política no es la causa." }
+- { id: t4, frente: "Actualizar sin perder datos", dorso: "Respaldo, pull de la imagen nueva, recrear con el mismo volumen (compose up -d), probar, volver a la etiqueta anterior si falla. Versión mayor de la base: migrar." }
+- { id: t5, frente: "Registro privado", dorso: "registry:3 con un volumen en /var/lib/registry. docker tag img host:5000/repo:tag y docker push. Sin HTTPS: solo localhost o insecure-registries en /etc/docker/daemon.json." }
+- { id: t6, frente: "Podman sin root", dorso: "Sin servicio ni root; almacén en ~/.local/share/containers; sin puertos < 1024; firewalld filtra sus puertos. Mismos comandos que docker." }
+- { id: t7, frente: "Quadlet", dorso: "~/.config/containers/systemd/X.container ([Container] Image, PublishPort, Volume). systemctl --user daemon-reload y start X. No se hace enable. Errores: quadlet --dryrun --user." }
+- { id: t8, frente: "Linger", dorso: "loginctl enable-linger USUARIO: los servicios de ese usuario siguen sin sesión abierta y arrancan con el equipo." }

@@ -1,0 +1,149 @@
+---
+id: n7-m1-l6
+titulo: Operar contenedores
+minutos: 150
+objetivos:
+  - Limitar la memoria y la CPU de los contenedores, definir políticas de reinicio y diagnosticar un contenedor que se reinicia en bucle.
+  - Actualizar imágenes sin perder datos y usar un registro privado.
+  - Correr contenedores con Podman sin root y convertirlos en servicios de systemd con Quadlet.
+glosario: [politica-reinicio, podman, quadlet, linger]
+verificado: 2026-12
+---
+
+import operar from './operar.svg?raw'
+import operarDatos from './operar.yaml'
+import bucle from './bucle.yaml'
+import ejLimites from './ej-limites.yaml'
+import ejRegistro from './ej-registro.yaml'
+import ejPodman from './ej-podman.yaml'
+
+Armar contenedores es una parte; tenerlos andando meses en un servidor es otra. Un contenedor sin límites puede quedarse con toda la memoria del equipo; uno sin política de reinicio no vuelve después de un corte de luz; una actualización mal hecha se lleva los datos. Y en muchas empresas no se quiere (o no se puede) darle root a quien corre contenedores. Esta lección junta lo que hace falta para operarlos.
+
+<AntesDeEmpezar>
+- Volúmenes y redes (lección 7.1.4) y Docker Compose (lección 7.1.5).
+- Unidades propias de systemd (lección 1.3.4).
+- Procesos y señales (lección 1.5.1).
+</AntesDeEmpezar>
+
+<DiagramaInteractivo datos={operarDatos} svg={operar} alt="Cuatro paneles. Límites: --memory 512m, --cpus 1.5 y --pids-limit; si pasa el de memoria, el kernel lo mata (Exited 137, OOMKilled); docker stats muestra el uso. Reinicios: no, on-failure, unless-stopped y always; un Restarting en bucle se diagnostica con docker logs. Actualizar sin perder datos: build y push al registro privado, pull en el servidor y recrear con el mismo volumen, con respaldo antes y etiquetas fijas para volver atrás; un registro sin HTTPS necesita insecure-registries. Podman sin root y Quadlet: sin servicio de fondo, cada usuario con sus contenedores, sin puertos menores a 1024; un archivo .container en ~/.config/containers/systemd, systemctl --user daemon-reload y start, y loginctl enable-linger." />
+
+## Límites y reinicios
+
+Por defecto, un contenedor puede usar toda la memoria y la CPU del equipo. Los límites se ponen al crearlo:
+
+```bash
+docker run -d --name tienda --memory 512m --cpus 1 --restart unless-stopped -p 8000:8000 tienda:1.0
+```
+
+- **Memoria** (`--memory`): si el proceso pasa el límite, el kernel lo mata (el **OOM killer**). El contenedor sale con 137 y `docker inspect -f '{{.State.OOMKilled}}'` dice `true`; `dmesg` muestra "Memory cgroup out of memory".
+- **CPU** (`--cpus 1.5`): no mata, frena. Si la aplicación anda lenta, `docker stats` muestra si está pegada al límite.
+- **Procesos** (`--pids-limit 200`): evita que un error que crea procesos sin parar tumbe el equipo.
+
+La **política de reinicio** dice qué hace Docker cuando el proceso termina:
+
+| Política | Qué hace |
+| --- | --- |
+| `no` | Nada (es la que se usa si no se dice otra) |
+| `on-failure[:N]` | Lo reinicia si sale con error, hasta N veces |
+| `unless-stopped` | Siempre, también al arrancar Docker, salvo que lo hayas parado con docker stop |
+| `always` | Siempre, también si lo habías parado (vuelve al reiniciar Docker) |
+
+Entre un intento y otro Docker espera cada vez más (100 ms, 200 ms, 400 ms... hasta un minuto), así que un contenedor que falla siempre aparece como `Restarting (código)` todo el tiempo. Eso **no es un problema de la política**: la política solo lo vuelve a levantar. La causa está en `docker logs` y en el código de salida.
+
+<Troubleshooting escenario={bucle} />
+
+<Terminal ejercicio={ejLimites} />
+
+## Actualizar sin perder datos
+
+Actualizar un contenedor es reemplazarlo por otro con una imagen nueva. El procedimiento seguro:
+
+1. **Respaldo** de los datos (la base, con su herramienta).
+2. **Bajar la imagen nueva** antes (`docker pull` o `docker compose pull`), para que el corte dure solo lo que tarda en arrancar.
+3. **Recrear** el contenedor con **el mismo volumen** (`docker compose up -d` lo hace solo).
+4. **Probar**. Si algo falla, volver a la etiqueta anterior: por eso las etiquetas fijas (`tienda:2.3.2`) y nunca `latest`.
+
+Antes de actualizar, mirá con `docker inspect -f '{{json .Mounts}}' db` dónde están los datos: si es un volumen anónimo (un nombre de 64 caracteres), el contenedor nuevo no lo va a usar. Es el caso real de este módulo.
+
+Los cambios de versión **mayor** de una base de datos (PostgreSQL 17 a 18) no se resuelven cambiando la etiqueta: los archivos de datos no son compatibles y hace falta migrar (pg_dump y restaurar, o pg_upgrade).
+
+### Un registro privado
+
+Las imágenes propias no se suben a Docker Hub: van a un **registro privado**. Puede ser el de la nube (ECR en AWS, ACR en Azure), el de GitHub o GitLab, Harbor (con interfaz, usuarios y análisis de vulnerabilidades) o el más simple, la imagen `registry`:
+
+```bash
+docker run -d --name registro -p 5000:5000 -v regdata:/var/lib/registry --restart unless-stopped registry:3
+docker tag tienda:2.0 registro.empresa.local:5000/tienda:2.0
+docker push registro.empresa.local:5000/tienda:2.0
+```
+
+El nombre de la imagen dice a qué registro va. Docker exige HTTPS salvo para localhost; en un laboratorio se puede declarar el registro en `insecure-registries` de `/etc/docker/daemon.json`, pero en producción se le pone un certificado y autenticación (`docker login`).
+
+<Terminal ejercicio={ejRegistro} />
+
+## Podman sin root y Quadlet
+
+**Podman** hace lo mismo que Docker con dos diferencias que importan en un servidor: no tiene un servicio corriendo como root, y cada usuario puede correr sus contenedores **sin root**. Si alguien escapa de un contenedor sin root, es un usuario común del equipo. En Rocky Linux y RHEL viene en los repositorios del sistema y es la opción recomendada.
+
+Los comandos son los mismos (`podman run`, `ps`, `logs`, `build`; muchos hacen `alias docker=podman`). Lo que cambia sin root:
+
+- Las imágenes y los volúmenes están en `~/.local/share/containers/storage` de cada usuario: lo que baja ana no lo ve otro.
+- No puede publicar puertos menores a 1024 (se usa uno alto y un proxy, o el sysctl `net.ipv4.ip_unprivileged_port_start`).
+- Sus puertos son conexiones comunes del usuario: firewalld **sí** los filtra (a diferencia de Docker).
+
+Para que un contenedor sea un servicio que arranca solo, Podman usa **Quadlet**: un archivo con formato de unidad de systemd que describe el contenedor.
+
+```ini
+# ~/.config/containers/systemd/sitio.container   (para root: /etc/containers/systemd/)
+[Unit]
+Description=Sitio estático
+
+[Container]
+Image=docker.io/library/nginx:1.31
+PublishPort=8080:80
+Volume=/home/ana/sitio:/usr/share/nginx/html:ro
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+`systemctl --user daemon-reload` genera `sitio.service`, y desde ahí es un servicio más: `systemctl --user start|status|stop sitio`, `journalctl --user -u sitio`. Como el servicio es generado, `systemctl --user enable` no funciona: el `[Install]` del archivo ya lo deja para arrancar. Y como los servicios de un usuario viven mientras tenga una sesión abierta, falta **`loginctl enable-linger`** para que sigan andando sin nadie conectado y arranquen con el equipo. `podman generate systemd`, que se usaba antes, está obsoleto.
+
+<Terminal ejercicio={ejPodman} />
+
+<EnSimple>
+En producción, cada contenedor lleva un límite de memoria y CPU (si pasa el de memoria, el kernel lo mata y sale con 137) y una política de reinicio (unless-stopped, lo habitual). Un contenedor que se reinicia sin parar tiene un problema que está en sus registros, no en la política. Para actualizar: respaldo, bajar la imagen nueva, recrear con el mismo volumen, probar, y si falla volver a la etiqueta anterior. Las imágenes propias van a un registro privado. Podman corre contenedores sin root, y con Quadlet un archivo .container se vuelve un servicio de systemd; linger hace que siga andando sin sesión.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Contenedores sin límite de memoria">
+    Uno con una pérdida de memoria se lleva todo el equipo y el kernel empieza a matar procesos al azar (a veces la base de datos). Límite medido, con margen.
+  </ErrorComun>
+  <ErrorComun titulo="Sacar el límite porque lo mata el OOM">
+    Lo arregla hoy y lo rompe mañana. Se mide cuánto necesita (docker stats, monitoreo) y se ajusta; si crece sin parar, es un problema de la aplicación.
+  </ErrorComun>
+  <ErrorComun titulo="Esperar que la política de reinicio arregle algo">
+    Solo vuelve a levantar el contenedor. Un "Restarting" eterno se diagnostica con docker logs, el código de salida y, con 137, dmesg.
+  </ErrorComun>
+  <ErrorComun titulo="Actualizar sin saber dónde están los datos">
+    Si la base usaba un volumen anónimo, el contenedor nuevo arranca vacío. docker inspect antes, y respaldo siempre.
+  </ErrorComun>
+  <ErrorComun titulo="Cambiar la versión mayor de la base con la etiqueta">
+    postgres:17 a postgres:18 no arranca con los datos viejos: hace falta migrar (pg_dump y restaurar, o pg_upgrade).
+  </ErrorComun>
+  <ErrorComun titulo="Quadlet sin linger">
+    Anda mientras tenés la sesión abierta y se cae al salir de SSH. loginctl enable-linger.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- --memory (pasarlo = OOMKilled, 137, en dmesg), --cpus (frena), --pids-limit. docker stats para medir.
+- --restart: no, on-failure[:N], unless-stopped (lo habitual), always. Restarting en bucle: la causa está en docker logs.
+- Actualizar: respaldo, pull, recrear con el mismo volumen, probar, volver a la etiqueta anterior si falla. Las versiones mayores de una base se migran.
+- Registro privado (registry, Harbor, el de la nube); docker tag + push. Sin HTTPS solo localhost o insecure-registries.
+- Podman: sin servicio y sin root, almacén por usuario, sin puertos menores a 1024, firewalld sí filtra.
+- Quadlet: ~/.config/containers/systemd/X.container, systemctl --user daemon-reload y start; loginctl enable-linger.
+</Resumen>

@@ -1,0 +1,97 @@
+tipo: terminal
+shell: bash
+titulo: Un servicio con Podman sin root
+descripcion: >-
+  srv01 es un Rocky Linux 10. Vas a publicar un sitio con Podman como usuario común (ana), sin root,
+  y dejarlo como servicio que arranca solo. El contenido está en ~/sitio.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /home/ana/sitio/index.html: { dueno: ana, contenido: "<h1>Sitio con Podman</h1>\n" }
+pasos:
+  - consigna: >-
+      Instalá podman y probá publicar nginx:1.31 en el puerto 80 como ana. Después hacelo en el 8080,
+      con el contenedor llamado prueba, y comprobá con curl.
+    verificar:
+      - { paquete: podman }
+      - { podman_contenedor: prueba, de: ana, estado: running, puerto: "8080:80" }
+      - { salida_contiene: "Welcome to nginx" }
+    pistas:
+      - "sudo dnf -y install podman"
+      - "podman run -d --name prueba -p 80:80 nginx:1.31 falla: sin root no se pueden usar puertos menores a 1024."
+      - "podman run -d --name prueba -p 8080:80 nginx:1.31 y curl -s localhost:8080"
+    solucion:
+      - sudo dnf -y install podman
+      - podman run -d --name w80 -p 80:80 nginx:1.31
+      - podman run -d --name prueba -p 8080:80 nginx:1.31
+      - curl -s localhost:8080
+    explicacion: >-
+      Podman usa las mismas órdenes que docker (podman run, ps, logs) pero no necesita un servicio ni
+      root: el contenedor es un proceso de ana. Con nombres cortos (nginx) usa los alias de
+      /etc/containers/registries.conf.d. Los puertos menores a 1024 son privilegiados; la solución
+      habitual es usar uno alto y un proxy, o bajar el límite con el sysctl
+      net.ipv4.ip_unprivileged_port_start.
+  - consigna: >-
+      Borrá prueba y convertí el sitio en un servicio con Quadlet: creá
+      ~/.config/containers/systemd/sitio.container con la imagen docker.io/library/nginx:1.31, el
+      puerto 8080:80, ~/sitio montado (solo lectura) en /usr/share/nginx/html y WantedBy=default.target.
+      Recargá systemd del usuario y arrancá el servicio.
+    verificar:
+      - { quadlet_servicio: sitio, de: ana, activo: true }
+      - { salida_contiene: "Sitio con Podman" }
+    pistas:
+      - "podman rm -f prueba"
+      - "[Container] con Image=, PublishPort=8080:80 y Volume=/home/ana/sitio:/usr/share/nginx/html:ro; [Install] con WantedBy=default.target"
+      - "systemctl --user daemon-reload, systemctl --user start sitio y curl -s localhost:8080"
+    solucion:
+      - podman rm -f prueba
+      - mkdir -p ~/.config/containers/systemd
+      - |
+        cat > ~/.config/containers/systemd/sitio.container <<'EOF'
+        [Unit]
+        Description=Sitio estático
+
+        [Container]
+        Image=docker.io/library/nginx:1.31
+        PublishPort=8080:80
+        Volume=/home/ana/sitio:/usr/share/nginx/html:ro
+
+        [Service]
+        Restart=always
+
+        [Install]
+        WantedBy=default.target
+        EOF
+      - systemctl --user daemon-reload
+      - systemctl --user start sitio
+      - curl -s localhost:8080
+    explicacion: >-
+      daemon-reload hace que el generador de Quadlet lea los .container y cree sitio.service; el
+      contenedor se llama systemd-sitio. systemctl --user status sitio muestra el servicio como
+      cualquier otro, y journalctl --user -u sitio sus registros. No hace falta (ni se puede) enable:
+      el [Install] del archivo ya lo deja para arrancar con la sesión del usuario.
+  - consigna: >-
+      Los servicios de un usuario se paran cuando cierra su última sesión. Hacé que los de ana sigan
+      andando sin sesión y arranquen con el equipo, y comprobalo.
+    verificar:
+      - { quadlet_servicio: sitio, de: ana, activo: true, linger: true }
+      - { salida_contiene: "Linger=yes" }
+    pistas:
+      - "loginctl enable-linger"
+      - "loginctl show-user ana -p Linger"
+    solucion:
+      - loginctl enable-linger
+      - loginctl show-user ana -p Linger
+    explicacion: >-
+      Sin linger, el systemd del usuario vive mientras tenga una sesión abierta: al salir de SSH se
+      cae el sitio. Con linger, arranca con el equipo aunque nadie entre. Si el servicio no aparece
+      después de un daemon-reload, /usr/libexec/podman/quadlet --dryrun --user muestra el error del
+      archivo (una clave mal escrita, por ejemplo).

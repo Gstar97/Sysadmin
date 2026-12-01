@@ -547,6 +547,15 @@ function startErrorText(c: Container): string {
 }
 
 function exitContainer(host: System, st: DockerState, c: Container, code: number, oom = false) {
+  if (oom) {
+    // Lo que deja el kernel en dmesg cuando un cgroup se queda sin memoria.
+    const comm = c.cmd.find((x) => !x.startsWith('-'))?.split('/').pop() ?? 'app'
+    const pid = c.hostPids[1] ?? 1200 + c.restartCount * 7
+    const kb = Math.round((c.memoryMb ?? 128) * 1024)
+    const t = vnow()
+    host.journal.push({ time: t, unit: 'kernel', priority: 4, message: `${comm} invoked oom-killer: gfp_mask=0xcc0(GFP_KERNEL), order=0, oom_score_adj=0`, ident: 'kernel' })
+    host.journal.push({ time: t, unit: 'kernel', priority: 3, message: `Memory cgroup out of memory: Killed process ${pid} (${comm}) total-vm:${kb * 2 + 41280}kB, anon-rss:${kb - 2048}kB, file-rss:2048kB, shmem-rss:0kB, UID:0 pgtables:412kB oom_score_adj:0`, ident: 'kernel' })
+  }
   c.state = 'exited'
   c.exitCode = code
   c.oomKilled = oom
@@ -587,9 +596,13 @@ function removeVolume(host: System, st: DockerState, name: string) {
 async function tick(host: System, st: DockerState) {
   for (const c of [...st.containers]) {
     // Docker espera cada vez más entre un reinicio y el siguiente (100 ms, 200 ms, 400 ms... hasta 1 minuto).
-    if (c.state === 'restarting' && vnow() - (c.lastTry ?? 0) >= Math.min(60_000, 100 * 2 ** c.restartCount)) {
+    for (let k = 0; k < 12 && c.state === 'restarting'; k++) {
+      const wait = Math.min(60_000, 100 * 2 ** c.restartCount)
+      if (vnow() - (c.lastTry ?? 0) < wait) break
+      const at = (c.lastTry ?? 0) + wait
       c.restartCount++
       await start(host, st, c)
+      if (c.state === 'restarting') c.lastTry = at
     }
     if (c.state === 'running' && c.healthcheck && c.health) {
       const iv = durationMs(c.healthcheck.interval) ?? 30_000

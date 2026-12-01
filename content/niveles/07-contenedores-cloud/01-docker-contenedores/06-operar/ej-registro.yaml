@@ -1,0 +1,86 @@
+tipo: terminal
+shell: bash
+titulo: Un registro privado para la empresa
+descripcion: >-
+  srv01 (192.168.10.20) va a tener el registro de imágenes de la empresa. web01 (192.168.10.11)
+  es el servidor donde corren las aplicaciones. Los dos tienen Docker y ana está en el grupo docker
+  en ambos (entrás a web01 por SSH con clave). En srv01 ya están las imágenes registry:3 y
+  nginx:1.31.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+  docker:
+    grupo: [ana]
+    imagenes: [registry:3, nginx:1.31]
+  servidores:
+    - hostname: web01
+      ip: 192.168.10.11
+      clave_conocida: si
+      usuarios: [{ nombre: ana, sudo: true, clave_ssh: true }]
+      archivos:
+        /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+      docker:
+        grupo: [ana]
+pasos:
+  - consigna: >-
+      Arrancá el registro en srv01: contenedor registro con registry:3, puerto 5000, sus datos en un
+      volumen regdata (/var/lib/registry) y que se reinicie siempre salvo que lo pares.
+    verificar:
+      - { docker_contenedor: registro, estado: running, puerto: "5000:5000", monta_volumen: "regdata:/var/lib/registry", reinicio: unless-stopped }
+    pistas:
+      - "docker run -d --name registro -p 5000:5000 -v regdata:/var/lib/registry --restart unless-stopped registry:3"
+    solucion:
+      - docker run -d --name registro -p 5000:5000 -v regdata:/var/lib/registry --restart unless-stopped registry:3
+    explicacion: >-
+      registry es el servidor de imágenes oficial de Docker (Distribution). Sus datos van en un
+      volumen: si se borra el contenedor, las imágenes subidas siguen ahí.
+  - consigna: >-
+      Etiquetá nginx:1.31 como localhost:5000/equipo/web:1.0, subila y comprobá con la API del
+      registro (/v2/_catalog) que está.
+    verificar:
+      - { docker_imagen: "localhost:5000/equipo/web:1.0" }
+      - { salida_contiene: "equipo/web" }
+    pistas:
+      - "docker tag nginx:1.31 localhost:5000/equipo/web:1.0"
+      - "docker push localhost:5000/equipo/web:1.0"
+      - "curl -s localhost:5000/v2/_catalog"
+    solucion:
+      - docker tag nginx:1.31 localhost:5000/equipo/web:1.0
+      - docker push localhost:5000/equipo/web:1.0
+      - curl -s localhost:5000/v2/_catalog
+    explicacion: >-
+      El nombre de la imagen dice a qué registro va: lo que está antes de la primera barra, si tiene
+      un punto o un puerto (localhost:5000). Sin eso, Docker asume Docker Hub. docker tag no copia
+      nada: agrega otro nombre a la misma imagen.
+  - consigna: >-
+      Desde web01, bajá 192.168.10.20:5000/equipo/web:1.0. Va a fallar: hacé que Docker acepte ese
+      registro sin HTTPS (insecure-registries en /etc/docker/daemon.json), reiniciá Docker y volvé a
+      intentar. Después volvé a srv01.
+    verificar:
+      - { en: web01, verificar: { archivo: /etc/docker/daemon.json, contenido_incluye: "192.168.10.20:5000" } }
+      - { en: web01, verificar: { docker_imagen: "192.168.10.20:5000/equipo/web:1.0" } }
+    pistas:
+      - "ssh web01, después docker pull 192.168.10.20:5000/equipo/web:1.0"
+      - "echo '{ \"insecure-registries\": [\"192.168.10.20:5000\"] }' | sudo tee /etc/docker/daemon.json"
+      - "sudo systemctl restart docker y el mismo docker pull; exit para volver."
+    solucion:
+      - ssh web01
+      - docker pull 192.168.10.20:5000/equipo/web:1.0
+      - "echo '{ \"insecure-registries\": [\"192.168.10.20:5000\"] }' | sudo tee /etc/docker/daemon.json"
+      - sudo systemctl restart docker
+      - docker pull 192.168.10.20:5000/equipo/web:1.0
+      - exit
+    explicacion: >-
+      Docker solo habla HTTPS con los registros, salvo localhost: "server gave HTTP response to
+      HTTPS client". insecure-registries es la salida rápida para un laboratorio; en producción el
+      registro lleva un certificado (de la CA de la empresa, instalado en
+      /etc/docker/certs.d/192.168.10.20:5000/ca.crt) y, además, usuario y contraseña. Un JSON roto en
+      daemon.json no deja arrancar Docker: después de editarlo, mirá que el servicio haya vuelto.

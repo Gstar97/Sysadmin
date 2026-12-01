@@ -1,0 +1,94 @@
+tipo: terminal
+shell: bash
+titulo: Límites y reinicios
+descripcion: >-
+  En ~/tienda está la aplicación con su Dockerfile; la imagen tienda:1.0 ya está construida. Docker
+  está instalado y ana está en el grupo docker.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  directorio: /home/ana/tienda
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /home/ana/tienda/app.py: { dueno: ana, contenido: "from flask import Flask\n\napp = Flask(__name__)\n" }
+    /home/ana/tienda/requirements.txt: { dueno: ana, contenido: "flask==3.1.2\ngunicorn==23.0.0\n" }
+    /home/ana/tienda/Dockerfile:
+      dueno: ana
+      contenido: |
+        FROM python:3.14-slim
+        RUN useradd --create-home --uid 10001 app
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        USER app
+        CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+  docker:
+    grupo: [ana]
+    imagenes: [python:3.14-slim]
+    apps:
+      /home/ana/tienda: { puerto: 8000, cuerpo: "{\"tienda\":\"ok\"}\n", memoria_mb: 300 }
+pasos:
+  - consigna: >-
+      Construí tienda:1.0 y arrancala como servicio: contenedor tienda, puerto 8000, que se reinicie
+      salvo que lo pares vos, y con un límite de 128 MB de memoria. Esperá unos segundos y mirá cómo
+      está.
+    verificar:
+      - { docker_contenedor: tienda, reinicio: unless-stopped, memoria_mb: 128 }
+      - { comando_usado: "docker ps" }
+    pistas:
+      - "docker build -t tienda:1.0 ."
+      - "docker run -d --name tienda -p 8000:8000 --restart unless-stopped --memory 128m tienda:1.0"
+      - "sleep 5 y docker ps"
+    solucion:
+      - docker build -t tienda:1.0 .
+      - docker run -d --name tienda -p 8000:8000 --restart unless-stopped --memory 128m tienda:1.0
+      - sleep 5
+      - docker ps
+    explicacion: >-
+      "Restarting (137)": el contenedor arranca, se muere y Docker lo vuelve a levantar, una y otra
+      vez. 137 es 128 + 9: lo terminó una señal SIGKILL. La política de reinicio hace su trabajo,
+      pero no arregla nada.
+  - consigna: >-
+      Averiguá quién lo está matando: mirá sus registros, lo que dice docker inspect sobre OOMKilled
+      y la cantidad de reinicios, y los mensajes del kernel.
+    verificar:
+      - { comando_usado: "docker (container )?inspect" }
+      - { comando_usado: "dmesg" }
+      - { salida_contiene: "Memory cgroup out of memory" }
+    pistas:
+      - "docker logs tienda: se corta sin ningún error."
+      - "docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' tienda"
+      - "sudo dmesg | tail"
+    solucion:
+      - docker logs --tail 4 tienda
+      - docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' tienda
+      - sudo dmesg | tail -2
+    explicacion: >-
+      La aplicación necesita unos 300 MB al arrancar y el límite es 128: el kernel mata el proceso
+      del grupo (cgroup) que pasó su límite y lo deja escrito en dmesg ("Memory cgroup out of
+      memory"). Desde adentro no se ve ningún error porque el proceso no llega a escribir nada.
+  - consigna: >-
+      Recreá el contenedor con 512 MB de memoria y como máximo 1 CPU, comprobá que responde y mirá
+      cuánto usa con docker stats.
+    verificar:
+      - { docker_contenedor: tienda, estado: running, memoria_mb: 512, reinicio: unless-stopped }
+      - { comando_usado: "docker stats" }
+    pistas:
+      - "docker rm -f tienda y el mismo docker run con --memory 512m --cpus 1"
+      - "curl -s localhost:8000 y docker stats --no-stream"
+    solucion:
+      - docker rm -f tienda
+      - docker run -d --name tienda -p 8000:8000 --restart unless-stopped --memory 512m --cpus 1 tienda:1.0
+      - curl -s localhost:8000
+      - docker stats --no-stream
+    explicacion: >-
+      Con un límite acorde, anda. El límite no se saca: sin él, una pérdida de memoria en la
+      aplicación se lleva puesto al equipo entero. Se mide (docker stats, el monitoreo) y se deja un
+      margen. Los límites de Compose van en deploy.resources.limits o mem_limit.

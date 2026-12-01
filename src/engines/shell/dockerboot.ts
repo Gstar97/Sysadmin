@@ -686,7 +686,10 @@ async function bootApp(sys: System, b: BootInput, app: AppSpec): Promise<BootRes
     }
   }
   if (app.memoria_mb && b.memoryMb && b.memoryMb < app.memoria_mb) {
-    logs.push({ err: false, line: `${stamp()} [INFO] Iniciando la aplicación...` })
+    // Arranca, y al cargar la aplicación pasa el límite: el kernel lo mata sin que llegue a decir nada.
+    const g = b.cmd.some((a) => /gunicorn$/.test(a))
+    if (g) logs.push(...[`${stamp()} [INFO] Starting gunicorn 23.0.0`, `${stamp()} [INFO] Listening at: http://0.0.0.0:${app.puerto} (1)`, `${stamp()} [INFO] Using worker: sync`, `${stamp().replace('[1]', '[7]')} [INFO] Booting worker with pid: 7`].map((line) => ({ err: true, line })))
+    else logs.push({ err: true, line: ` * Serving Flask app 'app'` })
     return { exitCode: 137, oom: true, logs }
   }
   if (app.base_de_datos) {
