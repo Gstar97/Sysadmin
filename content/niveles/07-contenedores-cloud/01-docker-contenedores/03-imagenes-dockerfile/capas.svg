@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 430" font-family="system-ui, sans-serif" font-size="12">
+  <defs>
+    <marker id="cp-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor"/></marker>
+  </defs>
+  <text x="430" y="22" text-anchor="middle" font-weight="700" font-size="12.5" fill="currentColor">Cada instrucción es una capa; un cambio invalida la caché de ahí para abajo</text>
+  <g stroke="currentColor" stroke-width="1.1">
+    <rect x="20" y="40" width="400" height="250" rx="8" fill="var(--surface-2, #f1f3f6)"/>
+    <rect x="36" y="70" width="368" height="30" rx="4" fill="var(--surface, #fff)"/>
+    <rect x="36" y="106" width="368" height="30" rx="4" fill="var(--surface, #fff)"/>
+    <rect x="36" y="142" width="368" height="30" rx="4" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="36" y="178" width="368" height="30" rx="4" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="36" y="214" width="368" height="30" rx="4" fill="var(--warn-soft, #fbf0d0)"/>
+    <rect x="36" y="250" width="368" height="30" rx="4" fill="var(--info-soft, #e0e9fd)"/>
+    <rect x="440" y="40" width="400" height="250" rx="8" fill="var(--surface-2, #f1f3f6)"/>
+    <rect x="456" y="70" width="176" height="200" rx="6" fill="var(--warn-soft, #fbf0d0)"/>
+    <rect x="648" y="70" width="176" height="200" rx="6" fill="var(--ok-soft, #dcf5e4)"/>
+    <rect x="20" y="304" width="820" height="114" rx="8" fill="var(--surface, #fff)"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.3" fill="none" marker-end="url(#cp-ar)">
+    <path d="M634 170 L646 170"/>
+  </g>
+  <g fill="currentColor">
+    <text x="220" y="60" text-anchor="middle" font-weight="700">Dockerfile en buen orden</text>
+    <g font-size="11" font-family="ui-monospace, monospace">
+      <text x="46" y="90">FROM python:3.14-slim</text>
+      <text x="46" y="126">WORKDIR /app</text>
+      <text x="46" y="162">COPY requirements.txt .</text>
+      <text x="46" y="198">RUN pip install --no-cache-dir -r ...</text>
+      <text x="46" y="234">COPY . .</text>
+      <text x="46" y="270">USER app · CMD ["gunicorn", ...]</text>
+    </g>
+    <g font-size="10.5" text-anchor="end">
+      <text x="396" y="90">143 MB (la base)</text>
+      <text x="396" y="126">0 B</text>
+      <text x="396" y="162">30 B · CACHED</text>
+      <text x="396" y="198">4 MB · CACHED</text>
+      <text x="396" y="234">cambia: se rehace</text>
+      <text x="396" y="270">sin capa (configuración)</text>
+    </g>
+    <text x="640" y="60" text-anchor="middle" font-weight="700">Varias etapas</text>
+    <g font-size="11" text-anchor="middle">
+      <text x="544" y="92" font-weight="700">FROM ... AS build</text>
+      <text x="544" y="116">compiladores, pip,</text>
+      <text x="544" y="134">herramientas</text>
+      <text x="544" y="158">crea /opt/venv</text>
+      <text x="544" y="182">o un binario</text>
+      <text x="544" y="216">se descarta</text>
+      <text x="544" y="234">(no se publica)</text>
+      <text x="736" y="92" font-weight="700">FROM ...-slim</text>
+      <text x="736" y="116">COPY --from=build</text>
+      <text x="736" y="134">/opt/venv /opt/venv</text>
+      <text x="736" y="158">solo lo necesario</text>
+      <text x="736" y="182">para correr</text>
+      <text x="736" y="216">la imagen final:</text>
+      <text x="736" y="234">más chica y con</text>
+      <text x="736" y="252">menos vulnerabilidades</text>
+    </g>
+    <text x="430" y="326" text-anchor="middle" font-weight="700">Buenas prácticas</text>
+    <g font-size="11">
+      <text x="36" y="350">· Etiqueta fija (python:3.14-slim), nunca latest. Para no depender ni de eso: el digest (@sha256:...).</text>
+      <text x="36" y="370">· Base mínima: -slim, alpine o distroless. Lo que no está no se puede atacar ni hay que actualizar.</text>
+      <text x="36" y="390">· Usuario sin privilegios (USER app), .dockerignore (.git, .env, secretos), sin contraseñas en ENV ni ARG.</text>
+      <text x="36" y="410">· Un solo RUN para apt-get update, install y rm -rf /var/lib/apt/lists/*. Y analizar la imagen con Trivy.</text>
+    </g>
+  </g>
+</svg>

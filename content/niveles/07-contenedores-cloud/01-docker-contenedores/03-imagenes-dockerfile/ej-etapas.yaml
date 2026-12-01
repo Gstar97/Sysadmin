@@ -1,0 +1,113 @@
+tipo: terminal
+shell: bash
+titulo: Varias etapas y Trivy
+descripcion: >-
+  En ~/tienda está la aplicación con un Dockerfile.gorda que parte de python:3.14 (la imagen
+  completa, con compiladores). Docker y Trivy están instalados; las imágenes python:3.14 y
+  python:3.14-slim, bajadas.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  directorio: /home/ana/tienda
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  paquetes: { instalados: [trivy] }
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /etc/yum.repos.d/trivy.repo: { contenido: "[trivy]\nname=Trivy repository\nbaseurl=https://aquasecurity.github.io/trivy-repo/rpm/releases/$basearch/\ngpgcheck=1\nenabled=1\n" }
+    /home/ana/tienda/app.py: { dueno: ana, contenido: "from flask import Flask\n\napp = Flask(__name__)\n\n@app.get('/')\ndef inicio():\n    return {'tienda': 'ok'}\n" }
+    /home/ana/tienda/requirements.txt: { dueno: ana, contenido: "flask==3.1.2\ngunicorn==23.0.0\n" }
+    /home/ana/tienda/.dockerignore: { dueno: ana, contenido: ".env\n.git\n*.Dockerfile\nDockerfile*\n" }
+    /home/ana/tienda/Dockerfile.gorda:
+      dueno: ana
+      contenido: |
+        FROM python:3.14
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+  docker:
+    grupo: [ana]
+    imagenes: [python:3.14, python:3.14-slim]
+    apps:
+      /home/ana/tienda: { puerto: 8000, cuerpo: "{\"tienda\":\"ok\"}\n" }
+pasos:
+  - consigna: >-
+      Construí tienda:gorda con -f Dockerfile.gorda y mirá su tamaño con docker images.
+    verificar:
+      - { docker_imagen: "tienda:gorda" }
+      - { comando_usado: "docker (images|image ls)" }
+    pistas:
+      - "docker build -f Dockerfile.gorda -t tienda:gorda ."
+      - "docker images tienda"
+    solucion:
+      - docker build -f Dockerfile.gorda -t tienda:gorda .
+      - docker images tienda
+    explicacion: >-
+      Más de un giga para una aplicación de pocas líneas: python:3.14 trae compiladores, git, curl
+      y cabeceras de cientos de bibliotecas. Sirven para construir (algunos paquetes de pip compilan
+      código), pero no para correr.
+  - consigna: >-
+      Escribí un Dockerfile en dos etapas: la primera (FROM python:3.14 AS build) crea un entorno
+      virtual en /opt/venv e instala las dependencias ahí; la segunda parte de python:3.14-slim,
+      crea el usuario app, copia /opt/venv desde build y el código, pone /opt/venv/bin al principio
+      del PATH y corre como app. Construí tienda:2.0 y compará los tamaños.
+    verificar:
+      - { docker_imagen: "tienda:2.0", corre_como: app, tamano_max_mb: 250, base: "python:3.14-slim" }
+      - { comando_usado: "docker (images|image ls)" }
+    pistas:
+      - "La primera etapa: FROM python:3.14 AS build, WORKDIR /app, COPY requirements.txt ., RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt"
+      - "La segunda: FROM python:3.14-slim, RUN useradd --create-home --uid 10001 app, WORKDIR /app, COPY --from=build /opt/venv /opt/venv, COPY . ., ENV PATH=\"/opt/venv/bin:$PATH\", USER app, CMD [\"gunicorn\", \"--bind\", \"0.0.0.0:8000\", \"app:app\"]"
+      - "Con cat > Dockerfile <<'EOF' ... EOF lo escribís de una vez; después docker build -t tienda:2.0 . y docker images tienda."
+    solucion:
+      - |
+        cat > Dockerfile <<'EOF'
+        FROM python:3.14 AS build
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
+
+        FROM python:3.14-slim
+        RUN useradd --create-home --uid 10001 app
+        WORKDIR /app
+        COPY --from=build /opt/venv /opt/venv
+        COPY . .
+        ENV PATH="/opt/venv/bin:$PATH"
+        USER app
+        EXPOSE 8000
+        CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+        EOF
+      - docker build -t tienda:2.0 .
+      - docker images tienda
+    explicacion: >-
+      La etapa build usó la imagen completa para instalar, pero lo único que pasa a la imagen final
+      es /opt/venv. tienda:2.0 pesa una fracción y no lleva compiladores. El entorno virtual es lo
+      que hace fácil copiar todas las dependencias de una vez; con PATH apuntando a /opt/venv/bin,
+      gunicorn se encuentra sin escribir la ruta.
+  - consigna: >-
+      Analizá las dos imágenes con Trivy, mostrando solo lo HIGH y CRITICAL. Después probá el
+      control que se usaría en un pipeline: que trivy termine con error si tienda:2.0 tiene algo
+      CRITICAL con arreglo disponible, y mirá el código de salida.
+    verificar:
+      - { comando_usado: "trivy image" }
+      - { comando_usado: "--exit-code" }
+      - { salida_contiene: "0" }
+    pistas:
+      - "trivy image --severity HIGH,CRITICAL tienda:gorda y lo mismo con tienda:2.0"
+      - "trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed tienda:2.0 y después echo $?"
+    solucion:
+      - trivy image --severity HIGH,CRITICAL tienda:gorda
+      - trivy image --severity HIGH,CRITICAL tienda:2.0
+      - trivy image -q --exit-code 1 --severity CRITICAL --ignore-unfixed tienda:2.0 > /dev/null
+      - echo $?
+    explicacion: >-
+      La imagen gorda arrastra vulnerabilidades de paquetes que la aplicación ni usa (las cabeceras
+      de zlib, por ejemplo); la de dos etapas, no. Con --exit-code 1, trivy devuelve error si
+      encuentra algo de esa severidad: en un pipeline de integración continua, eso frena la publicación de la
+      imagen. --ignore-unfixed deja afuera lo que todavía no tiene arreglo, para que el control pida
+      solo lo que se puede resolver.

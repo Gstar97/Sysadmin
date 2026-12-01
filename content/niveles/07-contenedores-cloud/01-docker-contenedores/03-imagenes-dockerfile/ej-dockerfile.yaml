@@ -1,0 +1,38 @@
+tipo: configuracion
+titulo: Un Dockerfile para mejorar
+consigna: >-
+  Este Dockerfile construye la aplicación de la tienda (Flask con gunicorn, que escucha en el 8000)
+  y funciona, pero tiene de todo: etiqueta latest, imagen base enorme, la contraseña de la base en
+  la imagen, pip sin --no-cache-dir, el código copiado antes de las dependencias (cualquier cambio
+  reinstala todo), corre como root y el CMD en forma de texto. Mejoralo: python:3.14-slim, primero
+  requirements.txt y pip install --no-cache-dir, después el resto del código, un usuario app sin
+  privilegios (useradd) con USER, y CMD en forma JSON. La contraseña no va: se pasa al correr el
+  contenedor. El editor marca errores y avisos como BuildKit.
+lenguaje: dockerfile
+nombre_archivo: Dockerfile
+archivo_inicial: |
+  FROM python:latest
+  WORKDIR /app
+  COPY . .
+  ENV DB_PASSWORD=secreto
+  RUN pip install -r requirements.txt
+  EXPOSE 8000
+  CMD gunicorn --bind 0.0.0.0:8000 app:app
+reglas:
+  - { tipo: sin_errores, mensaje: "Sin errores" }
+  - { tipo: contiene, regex: "^FROM python:3\\.14-slim\\s*$", mensaje: "Parte de python:3.14-slim" }
+  - { tipo: contiene, regex: "COPY requirements\\.txt[^\\n]*\\n(.*\\n)*RUN[^\\n]*pip install[^\\n]*--no-cache-dir[^\\n]*\\n(.*\\n)*COPY \\. ", mensaje: "Copia requirements.txt, instala con --no-cache-dir y recién después copia el resto" }
+  - { tipo: no_contiene, regex: "PASSWORD", mensaje: "La contraseña no está en la imagen" }
+  - { tipo: contiene, regex: "RUN[^\\n]*useradd[^\\n]*\\bapp\\b", mensaje: "Crea el usuario app" }
+  - { tipo: contiene, regex: "^USER app\\s*$", mensaje: "Corre como app (USER app)" }
+  - { tipo: contiene, regex: "^CMD \\[\"gunicorn\"", mensaje: "CMD en forma JSON" }
+solucion: |
+  FROM python:3.14-slim
+  RUN useradd --create-home --uid 10001 app
+  WORKDIR /app
+  COPY requirements.txt .
+  RUN pip install --no-cache-dir -r requirements.txt
+  COPY . .
+  USER app
+  EXPOSE 8000
+  CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]

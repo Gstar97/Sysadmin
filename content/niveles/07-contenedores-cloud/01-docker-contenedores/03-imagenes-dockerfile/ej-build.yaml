@@ -1,0 +1,96 @@
+tipo: terminal
+shell: bash
+titulo: Construir, aprovechar la caché y no llevarse secretos
+descripcion: >-
+  En ~/tienda está la aplicación (app.py, requirements.txt), un Dockerfile ya armado y un .env con
+  la contraseña de la base para desarrollo. Docker está instalado y python:3.14-slim, bajada.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  directorio: /home/ana/tienda
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /home/ana/tienda/app.py: { dueno: ana, contenido: "from flask import Flask\n\napp = Flask(__name__)\n\n@app.get('/')\ndef inicio():\n    return {'tienda': 'ok'}\n" }
+    /home/ana/tienda/requirements.txt: { dueno: ana, contenido: "flask==3.1.2\ngunicorn==23.0.0\n" }
+    /home/ana/tienda/.env: { dueno: ana, contenido: "DB_PASSWORD=secreto-de-desarrollo\n" }
+    /home/ana/tienda/Dockerfile:
+      dueno: ana
+      contenido: |
+        FROM python:3.14-slim
+        RUN useradd --create-home --uid 10001 app
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        USER app
+        EXPOSE 8000
+        CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+  docker:
+    grupo: [ana]
+    imagenes: [python:3.14-slim]
+    apps:
+      /home/ana/tienda: { puerto: 8000, cuerpo: "{\"tienda\":\"ok\"}\n" }
+pasos:
+  - consigna: >-
+      Construí la imagen tienda:1.0 desde la carpeta actual, arrancá un contenedor llamado tienda que
+      publique el 8000 y probala con curl.
+    verificar:
+      - { docker_imagen: "tienda:1.0", corre_como: app }
+      - { docker_contenedor: tienda, estado: running, puerto: "8000:8000" }
+      - { salida_contiene: "\"tienda\":\"ok\"" }
+    pistas:
+      - "docker build -t tienda:1.0 . (el punto es la carpeta que se manda al build)"
+      - "docker run -d --name tienda -p 8000:8000 tienda:1.0 y curl -s localhost:8000"
+    solucion:
+      - docker build -t tienda:1.0 .
+      - docker run -d --name tienda -p 8000:8000 tienda:1.0
+      - curl -s localhost:8000
+    explicacion: >-
+      BuildKit muestra un paso por instrucción que agrega archivos, con su tiempo. El pip install es
+      el más lento. -t le pone nombre y etiqueta a la imagen; sin -t queda solo con su ID.
+  - consigna: >-
+      Agregale a app.py una línea de comentario (# versión 1.1) y construí tienda:1.1. Mirá qué
+      pasos se reutilizan. Después mirá las capas de la imagen con docker history.
+    verificar:
+      - { docker_imagen: "tienda:1.1" }
+      - { comando_usado: "docker (image )?history" }
+      - { salida_contiene: "RUN /bin/sh -c pip install" }
+    pistas:
+      - "echo '# versión 1.1' >> app.py && docker build -t tienda:1.1 ."
+      - "Fijate qué pasos dicen CACHED. docker history tienda:1.1 muestra cada capa con su tamaño."
+    solucion:
+      - echo '# versión 1.1' >> app.py
+      - docker build -t tienda:1.1 .
+      - docker history tienda:1.1
+    explicacion: >-
+      Solo cambió app.py: todo lo de arriba de COPY . . salió de la caché (CACHED), incluido el pip
+      install, y el build tardó un instante. Si el COPY . . estuviera antes del pip install, cada
+      cambio de código reinstalaría todas las dependencias. En docker history se ve el tamaño de cada
+      capa: la de pip pesa megas; la del código, bytes.
+  - consigna: >-
+      El .env con la contraseña también entró a la imagen (COPY . . copia todo). Comprobalo con
+      docker run --rm tienda:1.1 cat /app/.env. Creá un .dockerignore que deje afuera .env, .git y
+      el propio Dockerfile, construí tienda:1.2 y comprobá que el .env ya no está.
+    verificar:
+      - { archivo: /home/ana/tienda/.dockerignore, contenido_incluye: ".env" }
+      - { docker_imagen: "tienda:1.2" }
+      - { salida_contiene: "No such file or directory" }
+    pistas:
+      - "printf '.env\\n.git\\nDockerfile\\n' > .dockerignore"
+      - "docker build -t tienda:1.2 . && docker run --rm tienda:1.2 cat /app/.env"
+    solucion:
+      - docker run --rm tienda:1.1 cat /app/.env
+      - printf '.env\n.git\nDockerfile\n' > .dockerignore
+      - docker build -t tienda:1.2 .
+      - docker run --rm tienda:1.2 cat /app/.env
+    explicacion: >-
+      Lo que está en una imagen lo ve cualquiera que la pueda bajar: si tienda:1.1 se hubiera subido
+      a un registro, la contraseña quedaba publicada. .dockerignore funciona como .gitignore: lo que
+      nombra no se manda al build. Las contraseñas se pasan al correr el contenedor (-e, o el .env de
+      Compose en la lección 7.1.5).

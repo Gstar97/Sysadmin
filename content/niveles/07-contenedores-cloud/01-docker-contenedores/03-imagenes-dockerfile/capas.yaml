@@ -1,0 +1,43 @@
+tipo: diagrama
+titulo: Capas, caché y etapas
+puntos:
+  - id: capas
+    titulo: Una capa por instrucción
+    area: { x: 2.3, y: 9.3, ancho: 46.5, alto: 58.1 }
+    texto: >-
+      Cada RUN, COPY, ADD y WORKDIR agrega una capa con los archivos que cambió; FROM trae las capas
+      de la base. Las capas son de solo lectura y se comparten: diez imágenes con la misma base la
+      guardan una sola vez. Lo que se borra en una capa posterior sigue ocupando lugar en la anterior,
+      por eso lo que se descarga y se limpia va en el mismo RUN.
+  - id: cache
+    titulo: La caché
+    area: { x: 4.2, y: 33, ancho: 42.8, alto: 23.3 }
+    texto: >-
+      Al construir de nuevo, Docker reutiliza cada capa si la instrucción y los archivos que usa no
+      cambiaron (CACHED). En cuanto una cambia, se rehacen esa y todas las de abajo. Por eso primero
+      se copia requirements.txt y se instalan las dependencias (cambian poco) y al final el código
+      (cambia siempre): editar app.py no vuelve a correr pip install.
+  - id: config
+    titulo: Configuración sin capa
+    area: { x: 4.2, y: 58, ancho: 42.8, alto: 7 }
+    texto: >-
+      ENV, USER, EXPOSE, CMD, ENTRYPOINT, HEALTHCHECK y LABEL no agregan archivos: cambian la
+      configuración de la imagen. CMD en forma JSON (["gunicorn", "app:app"]) hace que el programa
+      sea el proceso 1 y reciba las señales; en forma de texto queda debajo de /bin/sh y docker stop
+      tarda 10 segundos.
+  - id: etapas
+    titulo: Construcción en varias etapas
+    area: { x: 51.2, y: 9.3, ancho: 46.5, alto: 58.1 }
+    texto: >-
+      La primera etapa (FROM ... AS build) tiene todo lo necesario para compilar o instalar:
+      compiladores, cabeceras, pip con caché. La final parte de una base mínima y copia con COPY
+      --from=build solo el resultado (un entorno virtual, un binario). Las herramientas de la etapa
+      de build no llegan a la imagen que se publica: menos tamaño y menos vulnerabilidades.
+  - id: practicas
+    titulo: Buenas prácticas
+    area: { x: 2.3, y: 70.7, ancho: 95.4, alto: 26.5 }
+    texto: >-
+      Etiqueta fija en FROM (o el digest, que no cambia nunca); bases mínimas; un usuario sin
+      privilegios al final (USER); .dockerignore para no mandar .git, .env ni secretos al build;
+      contraseñas nunca en ENV ni ARG (quedan en la imagen); apt-get update, install y limpieza en
+      un solo RUN; y Trivy para ver qué vulnerabilidades trae lo que se armó.

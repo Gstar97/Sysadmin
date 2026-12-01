@@ -1,0 +1,139 @@
+---
+id: n7-m1-l3
+titulo: Imágenes y Dockerfile
+minutos: 180
+objetivos:
+  - Escribir un Dockerfile y construir imágenes que aprovechen la caché de capas, con .dockerignore y sin secretos adentro.
+  - Construir en varias etapas para que la imagen final lleve solo lo necesario para correr.
+  - Aplicar buenas prácticas (usuario sin privilegios, imágenes mínimas, etiquetas fijas) y analizar vulnerabilidades con Trivy.
+glosario: [dockerfile, capa-imagen, construccion-multietapa, dockerignore, trivy, digest-imagen]
+verificado: 2026-12
+---
+
+import capas from './capas.svg?raw'
+import capasDatos from './capas.yaml'
+import ejDockerfile from './ej-dockerfile.yaml'
+import ejBuild from './ej-build.yaml'
+import ejEtapas from './ej-etapas.yaml'
+
+Hasta acá usaste imágenes que armó otro: nginx, postgres. Para una aplicación propia (la de la empresa, un script que tiene que correr en cualquier lado) hace falta armar la imagen: decir de qué base parte, qué se instala, qué se copia y qué programa arranca. Eso es un **Dockerfile**, y `docker build` lo convierte en una imagen. Bien escrito, el build tarda segundos y la imagen es chica y segura; mal escrito, cada cambio reinstala todo y la imagen lleva compiladores, contraseñas y cientos de vulnerabilidades.
+
+<AntesDeEmpezar>
+- Uso básico de Docker (lección 7.1.2).
+- Entornos virtuales y pip (lección 6.2.6).
+- Instalar paquetes con apt-get (lección 1.3.1).
+</AntesDeEmpezar>
+
+## El Dockerfile
+
+Un archivo de texto con una instrucción por línea, que se lee de arriba hacia abajo:
+
+```dockerfile
+FROM python:3.14-slim
+RUN useradd --create-home --uid 10001 app
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+USER app
+EXPOSE 8000
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+```
+
+| Instrucción | Qué hace |
+| --- | --- |
+| `FROM` | La imagen base. Siempre con etiqueta fija |
+| `RUN` | Corre un comando durante el build (instalar, crear usuarios) |
+| `COPY origen destino` | Copia archivos de la carpeta del build a la imagen (`ADD` además descomprime y baja URLs: casi nunca hace falta) |
+| `WORKDIR` | La carpeta de trabajo para lo que sigue y para el contenedor |
+| `ENV` | Una variable de entorno que queda en la imagen (nunca contraseñas) |
+| `ARG` | Una variable solo para el build (`docker build --build-arg`) |
+| `USER` | El usuario con el que corren los RUN siguientes y el contenedor |
+| `EXPOSE` | Documenta el puerto; no publica nada |
+| `CMD` | El programa que arranca el contenedor (se puede reemplazar al correr) |
+| `ENTRYPOINT` | Un programa fijo al que CMD le pasa argumentos |
+| `HEALTHCHECK` | Un comando que dice si la aplicación está sana (lección 7.1.5) |
+
+`docker build -t tienda:1.0 .` construye con el Dockerfile de la carpeta actual. El punto es el **contexto**: la carpeta que se manda al build y de donde COPY toma los archivos.
+
+## Capas, caché y etapas
+
+<DiagramaInteractivo datos={capasDatos} svg={capas} alt="A la izquierda, un Dockerfile en buen orden con el tamaño de cada capa: FROM python:3.14-slim (143 MB, la base), WORKDIR /app (0 B), COPY requirements.txt (30 B, de la caché), RUN pip install (4 MB, de la caché), COPY . . (cambia y se rehace) y USER y CMD, que no agregan capa. A la derecha, la construcción en varias etapas: una etapa build con compiladores y herramientas que crea /opt/venv o un binario y se descarta, y una etapa final slim que copia con COPY --from=build solo lo necesario para correr. Abajo, las buenas prácticas: etiqueta fija o digest, base mínima, usuario sin privilegios, .dockerignore, sin contraseñas en ENV ni ARG, apt-get en un solo RUN y Trivy." />
+
+Dos consecuencias prácticas de las capas:
+
+- **El orden importa.** Lo que cambia poco (la base, las dependencias) va arriba; lo que cambia siempre (el código), abajo. Así, editar el código reutiliza el pip install de la caché.
+- **Lo que se borra después sigue pesando.** Si un RUN baja la lista de paquetes de apt y otro RUN la borra, la primera capa ya la guardó. Por eso se hace todo en uno:
+
+```dockerfile
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+```
+
+En Alpine, lo mismo es `RUN apk add --no-cache curl`.
+
+<EditorConfig ejercicio={ejDockerfile} />
+
+## Qué entra a la imagen
+
+`COPY . .` copia todo el contexto: el código, pero también `.git`, el `.env` con contraseñas, archivos de prueba o un respaldo olvidado. El **.dockerignore** (con el mismo formato que .gitignore) deja afuera lo que no tiene que viajar:
+
+```text
+.git
+.env
+*.log
+__pycache__/
+Dockerfile
+```
+
+Y las contraseñas no van ni en `ENV` ni en `ARG`: quedan grabadas en la imagen y cualquiera que la baje las ve con `docker history` o `docker inspect`. Se pasan al correr el contenedor.
+
+<Terminal ejercicio={ejBuild} />
+
+## Imágenes chicas y seguras
+
+Cada paquete de la imagen es algo que puede tener una vulnerabilidad y que hay que actualizar. La imagen ideal tiene solo lo que la aplicación usa:
+
+- **Bases mínimas**: `python:3.14-slim` (Debian recortado) en lugar de `python:3.14` (con compiladores); `alpine` (unos 8 MB, con musl en lugar de glibc, lo que a veces trae diferencias); `distroless` (sin shell ni gestor de paquetes: solo la aplicación).
+- **Varias etapas**: se instala o compila en una etapa completa y se copia el resultado a una mínima. Con Go, el binario estático puede ir sobre `distroless/static` o `scratch` y la imagen pesa pocos MB.
+- **Usuario sin privilegios**: si alguien toma control de la aplicación, que no sea root adentro del contenedor.
+- **Etiquetas fijas**: `nginx:1.31` y no `nginx` (que es `nginx:latest`). Para que ni siquiera la etiqueta pueda cambiar, se usa el **digest**: `nginx@sha256:f536ce...`, que identifica exactamente ese contenido.
+
+**Trivy** analiza una imagen y lista las vulnerabilidades conocidas de sus paquetes, con su gravedad y la versión que las arregla, y los secretos que quedaron en sus archivos (claves privadas, tokens). Con `--exit-code 1 --severity CRITICAL` sirve de control antes de publicar: si encuentra algo grave, devuelve error.
+
+<Terminal ejercicio={ejEtapas} />
+
+<EnSimple>
+Un Dockerfile es la receta de una imagen: de qué base parte, qué instala, qué copia y qué arranca. Cada paso es una capa que Docker guarda y reutiliza mientras no cambie, así que lo que cambia poco va arriba y el código al final. Con .dockerignore no se cuelan secretos ni basura, y con varias etapas se construye en una imagen grande y se publica una chica, que corre con un usuario sin privilegios. Trivy dice qué vulnerabilidades trae lo que armaste.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="COPY . . antes de instalar las dependencias">
+    Cualquier cambio en el código invalida la caché del pip install (o npm ci) y el build tarda minutos. Primero el archivo de dependencias, después la instalación, al final el código.
+  </ErrorComun>
+  <ErrorComun titulo="Secretos en la imagen">
+    Un .env copiado, una clave en ENV, un token en ARG: todo queda en las capas, aunque un RUN posterior lo borre. .dockerignore, y las contraseñas al correr el contenedor.
+  </ErrorComun>
+  <ErrorComun titulo="apt-get update en un RUN aparte">
+    La caché guarda la lista de paquetes vieja y los install de abajo pueden fallar o instalar versiones viejas. update, install y limpieza en el mismo RUN.
+  </ErrorComun>
+  <ErrorComun titulo="USER antes de instalar">
+    Con USER app arriba, el pip install de abajo corre sin permisos para escribir en /usr/local y falla. Se instala como root y se cambia de usuario al final.
+  </ErrorComun>
+  <ErrorComun titulo="CMD en forma de texto">
+    CMD gunicorn app:app corre debajo de /bin/sh: el programa no recibe la señal de docker stop y Docker lo mata a los 10 segundos. Forma JSON: CMD ["gunicorn", "app:app"].
+  </ErrorComun>
+  <ErrorComun titulo="Imagen base con latest o sin etiqueta">
+    El mismo Dockerfile construye cosas distintas según el día. Versión fija, y actualizarla a propósito (Trivy avisa cuándo).
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- FROM, RUN, COPY, WORKDIR, ENV, USER, EXPOSE y CMD (en forma JSON) cubren casi todo. docker build -t nombre:etiqueta CONTEXTO.
+- Cada RUN, COPY y WORKDIR es una capa; la caché se reutiliza hasta el primer cambio: dependencias arriba, código abajo.
+- Lo descargado y limpiado va en el mismo RUN (apt-get ... && rm -rf /var/lib/apt/lists/*; apk add --no-cache; pip --no-cache-dir).
+- .dockerignore para .git, .env y lo que no tiene que viajar; nunca contraseñas en ENV ni ARG.
+- Varias etapas (FROM ... AS build, COPY --from=build), bases mínimas, USER sin privilegios, etiquetas fijas o digest.
+- trivy image --severity HIGH,CRITICAL imagen; con --exit-code 1, sirve de control antes de publicar.
+</Resumen>

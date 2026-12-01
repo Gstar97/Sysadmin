@@ -1,0 +1,91 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: ¿Qué es el punto al final de docker build -t tienda:1.0 . ?
+  opciones:
+    - { texto: "El contexto: la carpeta que se manda al build, de donde COPY toma los archivos", correcta: true, explicacion: "Por defecto, el Dockerfile también se busca ahí." }
+    - { texto: "La etiqueta de la imagen", explicacion: "La etiqueta va en -t." }
+    - { texto: "El registro donde se publica", explicacion: "Para publicar está docker push." }
+    - { texto: "Nada: es opcional", explicacion: "Es obligatorio." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 2
+  enunciado: Cada vez que cambiás una línea de app.py, el build vuelve a correr pip install y tarda tres minutos. ¿Qué está mal en el Dockerfile?
+  opciones:
+    - { texto: "El COPY . . está antes del pip install: hay que copiar primero requirements.txt, instalar y copiar el código después", correcta: true, explicacion: "La caché se invalida desde la primera instrucción que cambia." }
+    - { texto: "Falta --no-cache en docker build", explicacion: "Eso desactiva la caché: sería peor." }
+    - { texto: "Falta EXPOSE", explicacion: "No tiene que ver con la caché." }
+    - { texto: "La imagen base es muy chica", explicacion: "No." }
+- id: p03
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: ¿Qué muestra este docker history?
+  salida: |
+    IMAGE          CREATED BY                                       SIZE
+    3f1c2a9b8d7e   RUN /bin/sh -c rm -rf /var/lib/apt/lists/*      0B
+    <missing>      RUN /bin/sh -c apt-get install -y curl          28MB
+    <missing>      RUN /bin/sh -c apt-get update                   41.9MB
+    <missing>      # debian.sh --arch 'amd64' out/ '13.2'           31.4MB
+  opciones:
+    - { texto: "Que borrar la lista en otro RUN no recupera nada: sus 41.9 MB siguen en la capa de apt-get update", correcta: true, explicacion: "Va todo en un solo RUN: update, install y rm." }
+    - { texto: "Que la imagen pesa 0 B porque el último paso borró todo", explicacion: "Las capas de abajo siguen ahí." }
+    - { texto: "Que curl pesa 41.9 MB", explicacion: "Esa es la lista de paquetes." }
+    - { texto: "Que hay que usar alpine", explicacion: "Podría ayudar, pero el problema es el orden de los RUN." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: ¿Para qué sirve construir en varias etapas?
+  opciones:
+    - { texto: "Para instalar o compilar con todas las herramientas y que la imagen final lleve solo el resultado", correcta: true, explicacion: "Menos tamaño y menos vulnerabilidades." }
+    - { texto: "Para que el build use varios procesadores", explicacion: "No es el objetivo." }
+    - { texto: "Para tener una imagen por cada entorno (desarrollo y producción)", explicacion: "Se puede con --target, pero no es para eso." }
+    - { texto: "Para que el contenedor tenga varios procesos", explicacion: "No." }
+- id: p05
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué cosas no deberían terminar dentro de una imagen? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "El archivo .env con contraseñas", correcta: true, explicacion: "Se deja afuera con .dockerignore." }
+    - { texto: "La carpeta .git", correcta: true, explicacion: "Historia completa, a veces con secretos viejos." }
+    - { texto: "ENV DB_PASSWORD=...", correcta: true, explicacion: "Queda en la configuración de la imagen." }
+    - { texto: "requirements.txt", explicacion: "Es necesario para instalar las dependencias." }
+- id: p06
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Un Dockerfile tiene USER app en la segunda línea y más abajo RUN pip install -r requirements.txt, que falla con "Permission denied". ¿Por qué?
+  opciones:
+    - { texto: "Porque el RUN corre como app, que no puede escribir donde pip instala; se instala como root y USER va al final", correcta: true, explicacion: "USER afecta a los RUN que siguen." }
+    - { texto: "Porque pip no anda en contenedores", explicacion: "Anda." }
+    - { texto: "Porque falta --no-cache-dir", explicacion: "Eso cambia el tamaño, no los permisos." }
+    - { texto: "Porque el usuario app no existe en el equipo", explicacion: "Importa que exista en la imagen, y existe." }
+- id: p07
+  tipo: opcion_multiple
+  dificultad: 1
+  enunciado: ¿Por qué conviene CMD ["gunicorn", "app:app"] y no CMD gunicorn app:app?
+  opciones:
+    - { texto: "En forma JSON el programa es el proceso 1 y recibe la señal de docker stop; en forma de texto queda debajo de /bin/sh", correcta: true, explicacion: "Con texto, docker stop espera 10 s y lo mata." }
+    - { texto: "Porque la forma de texto no se puede usar", explicacion: "Se puede, pero con ese problema." }
+    - { texto: "Porque es más corto", explicacion: "No es más corto." }
+    - { texto: "Porque JSON es más rápido de leer", explicacion: "No es por eso." }
+- id: p08
+  tipo: completar_comando
+  dificultad: 2
+  enunciado: Completá el comando que analiza tienda:2.0 con Trivy y termina con error si encuentra algo CRITICAL.
+  prompt: "ana@srv01:~$"
+  aceptadas:
+    - "trivy image --exit-code 1 --severity CRITICAL tienda:2.0"
+    - "trivy image --severity CRITICAL --exit-code 1 tienda:2.0"
+    - "trivy image --exit-code 1 --severity CRITICAL --ignore-unfixed tienda:2.0"
+    - "trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 tienda:2.0"
+  explicacion: Sin --exit-code, trivy termina con 0 aunque encuentre vulnerabilidades.
+- id: p09
+  tipo: opcion_multiple
+  dificultad: 3
+  enunciado: ¿Qué asegura usar nginx@sha256:f536ce... en lugar de nginx:1.31?
+  opciones:
+    - { texto: "Que siempre se usa exactamente el mismo contenido: el digest no cambia aunque alguien vuelva a publicar la etiqueta", correcta: true, explicacion: "Una etiqueta se puede mover a otra imagen; un digest identifica el contenido." }
+    - { texto: "Que la imagen no tiene vulnerabilidades", explicacion: "Solo fija qué imagen es." }
+    - { texto: "Que se baja más rápido", explicacion: "No." }
+    - { texto: "Que es la última versión", explicacion: "Es lo contrario: queda fija." }
