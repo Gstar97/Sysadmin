@@ -32,6 +32,8 @@ export interface HttpResponse {
   body: string
   /** HTTP/2 negociado por ALPN. */
   h2?: boolean
+  /** La conexión se cortó sin respuesta (docker-proxy sin nadie escuchando adentro del contenedor). */
+  reset?: boolean
 }
 
 export interface TlsHello {
@@ -279,7 +281,7 @@ export function openSslVersion(sys: System): string {
 }
 
 /** Hace una solicitud HTTP desde un servidor del laboratorio, como lo haría curl. */
-export type Reach = { target: System; localIp: string; clientIp: string; rtt: number } | { error: 'timeout' | 'noroute' | 'outside' }
+export type Reach = { target: System; localIp: string; clientIp: string; rtt: number; proxied?: boolean } | { error: 'timeout' | 'noroute' | 'outside' }
 
 /**
  * Puertos publicados de contenedores (docker run -p): una conexión al puerto del host la recibe
@@ -311,7 +313,7 @@ export function reach(from: System, ip: string, port: number, fromInternet = fal
   }
   if (ip.startsWith('127.') || from.ownIps().includes(ip)) {
     const f = forwardOf(from, port)
-    if (f && f.port === port) return { target: f.sys, localIp: f.ip, clientIp: f.via, rtt: 0.0001 }
+    if (f && f.port === port) return { target: f.sys, localIp: f.ip, clientIp: f.via, rtt: 0.0001, proxied: true }
     return { target: from, localIp: ip, clientIp: ip.startsWith('127.') ? '127.0.0.1' : ip, rtt: 0.00005 }
   }
   learnNeighbor(from, ip)
@@ -321,7 +323,7 @@ export function reach(from: System, ip: string, port: number, fromInternet = fal
     const clientIp = sourceIp(from, ip)
     // Docker abre los puertos publicados por su cuenta (sin pasar por firewalld ni ufw).
     const f = forwardOf(remote, port)
-    if (f && f.port === port) return { target: f.sys, localIp: f.ip, clientIp: f.via, rtt: 0.0007 }
+    if (f && f.port === port) return { target: f.sys, localIp: f.ip, clientIp: f.via, rtt: 0.0007, proxied: true }
     const fw = inbound(remote, port, 'tcp', clientIp)
     if (fw === 'reject') return { error: 'noroute' }
     if (fw === 'drop') return { error: 'timeout' }
@@ -361,7 +363,8 @@ export function fetchHttp(from: System, url: string, o: FetchOpts = {}): FetchRe
   const refused = () => ({ ok: false as const, code: 7, message: `Failed to connect to ${u.host} port ${u.port} after 1 ms: Couldn't connect to server`, ip, port: u.port, stage: 'connect' as const })
 
   const ep = endpointAt(target, u.port, localIp)
-  if (!ep) return refused()
+  const reset = () => ({ ok: false as const, code: 56, message: 'Recv failure: Connection reset by peer', ip, port: u.port, stage: 'connect' as const })
+  if (!ep) return r.proxied ? reset() : refused()
 
   const headers: Record<string, string> = { host: u.port === (u.scheme === 'https' ? 443 : 80) ? u.host : `${u.host}:${u.port}`, 'user-agent': o.userAgent ?? 'curl/8.12.1', accept: '*/*' }
   for (const [k, v] of Object.entries(o.headers ?? {})) headers[k.toLowerCase()] = v
@@ -394,6 +397,7 @@ export function fetchHttp(from: System, url: string, o: FetchOpts = {}): FetchRe
     if (!o.insecure && tls.verify.code !== 'ok') return verifyFail(u.host, tls, ip, u.port)
   }
   const res = ep.handle(req)
+  if (res.reset) return reset()
   if (tls?.h2) res.h2 = true
   return { ok: true, res, ip, port: u.port, tls, rtt, req }
 }

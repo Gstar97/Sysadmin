@@ -18,6 +18,7 @@ import { validateExports } from './exports'
 import { validateSmbConf } from './smbconf'
 import { validateInventory } from './inventory'
 import { validateRsyslog } from './rsyslog'
+import { validateDockerfile } from './dockerfile'
 import type { Diagnostic, NginxDirective } from './types'
 import { parseYaml } from './yaml-tools'
 
@@ -78,6 +79,8 @@ export function validateConfig(lang: ConfigLanguage, text: string, fileName?: st
       return validateInventory(text, fileName)
     case 'rsyslog':
       return validateRsyslog(text)
+    case 'dockerfile':
+      return validateDockerfile(text)
     case 'texto':
       return { diagnostics: [] }
   }

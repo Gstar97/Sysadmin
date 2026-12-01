@@ -579,6 +579,7 @@ register('which', {
       const script = ctx.sh.findInPath(c)
       if (script && !script.binary) ctx.out(`${script.path}\n`)
       else if (available) ctx.out(`${def.path ?? '/usr/bin'}/${c}\n`)
+      else if (script) ctx.out(`${script.path}\n`)
       else {
         if (ctx.sys.distro === 'rocky') ctx.err(`/usr/bin/which: no ${c} in (${ctx.sh.vars.get('PATH')})\n`)
         code = 1

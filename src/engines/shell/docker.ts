@@ -7,6 +7,7 @@
  */
 import { register, Shell, Stdin, type CommandContext } from './shell'
 import './apk'
+import './pytools'
 import { System, SERVICE_PROCS, type NetIface } from './system'
 import { ROOT_CRED, normalizePath } from './vfs'
 import { endpointAt, INTERNET_FILES, PORT_FORWARDS, SERVERS } from './http'
@@ -15,6 +16,7 @@ import { SERVICE_LISTEN } from './commands/net'
 import { REPO_GATES, REPO_URLS } from './commands/pkg'
 import { SERVICE_CHECKS, SERVICE_STOPS } from './commands/sysinfo'
 import { ROCKY_PACKAGES, UBUNTU_PACKAGES, type PackageInfo } from './packages'
+import { obsNow } from './observability'
 import type { DbServer } from './db/engine'
 import { applyMounts, bootContainer, makeContainerSys, prepareImageFs, type AppSpec, type LocalImage, type Mount } from './dockerboot'
 import { digestOf, displayRepo, findImage, hex64, parseRef, repoExists, type ImageConfig, type ImageSpec } from '../containers/images'
@@ -183,9 +185,11 @@ export interface Container {
   logs: { t: number; err: boolean; line: string }[]
   sys?: System
   prepared: boolean
-  health?: { status: 'starting' | 'healthy' | 'unhealthy'; failing: number; log: { start: number; code: number; out: string }[] }
+  health?: { status: 'starting' | 'healthy' | 'unhealthy'; failing: number; log: { start: number; code: number; out: string }[]; next?: number }
   hostPids: number[]
   lastTry?: number
+  /** Por qué no pudo arrancar (queda en estado created). */
+  startError?: { code: number; msg: string; oci: boolean }
   /** Si lo creó docker compose: proyecto y servicio. */
   compose?: { project: string; service: string; number: number; workdir: string; configFiles: string }
 }
@@ -204,11 +208,20 @@ export interface DockerState {
 
 const STATE = new WeakMap<System, DockerState>()
 
+/** El equipo con el que se está trabajando: su reloj avanza con sleep (healthchecks, reinicios). */
+let CURRENT: System | undefined
+export function vnow(): number {
+  return CURRENT ? obsNow(CURRENT) : Date.now()
+}
+export function setDockerHost(sys: System) {
+  CURRENT = sys
+}
+
 export function dockerState(sys: System): DockerState {
   let st = STATE.get(sys)
   if (!st) {
     st = { images: [], containers: [], volumes: new Map(), networks: new Map(), seq: 0, apps: {} }
-    const now = new Date(Date.now() - 3600_000).toISOString()
+    const now = new Date(vnow() - 3600_000).toISOString()
     st.networks.set('bridge', { name: 'bridge', id: hex64(`${sys.hostname}:bridge`), driver: 'bridge', subnet: '172.17.0.0/16', gateway: '172.17.0.1', prefix: 16, created: now, labels: {}, internal: false, builtin: true, iface: 'docker0', next: 2 })
     st.networks.set('host', { name: 'host', id: hex64(`${sys.hostname}:host`), driver: 'host', subnet: '', gateway: '', prefix: 0, created: now, labels: {}, internal: false, builtin: true, iface: '', next: 0 })
     st.networks.set('none', { name: 'none', id: hex64(`${sys.hostname}:none`), driver: 'none', subnet: '', gateway: '', prefix: 0, created: now, labels: {}, internal: false, builtin: true, iface: '', next: 0 })
@@ -286,6 +299,7 @@ function addImage(st: DockerState, img: LocalImage) {
 /** El estado del servicio, si el cliente puede hablarle (si no, escribe el error como docker). */
 export function daemon(ctx: CommandContext): DockerState | undefined {
   const sys = ctx.sys
+  CURRENT = sys
   if (!sys.services.get('docker')?.active) {
     ctx.err('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n')
     return undefined
@@ -357,7 +371,7 @@ function containerResolver(host: System, st: DockerState, c: Container) {
 // ---------------------------------------------------------------------------------------
 
 function log(c: Container, lines: { err: boolean; line: string }[]) {
-  const t = Date.now()
+  const t = vnow()
   for (const l of lines) c.logs.push({ t, err: l.err, line: l.line })
 }
 
@@ -370,7 +384,7 @@ async function runIn(c: Container, cmd: string, user = 'root'): Promise<{ code: 
   }
   // Sin terminal (como el proceso de un contenedor con -d): lo que pide teclado falla en vez de esperar.
   let out = ''
-  const code = await sh.runSource(cmd, 'sh', [], { stdin: new Stdin(), out: (x) => (out += x), err: (x) => (out += x), isTTY: false })
+  const code = await sh.runSource(cmd, '/bin/sh', [], { stdin: new Stdin(), out: (x) => (out += x), err: (x) => (out += x), isTTY: false })
   return { code, out }
 }
 
@@ -378,16 +392,16 @@ function setHostProcs(host: System, c: Container, proc?: { cmd: string; user: st
   host.procs = host.procs.filter((p) => !c.hostPids.includes(p.pid))
   c.hostPids = []
   if (!proc) return
-  const shim = host.spawn('root', `/usr/bin/containerd-shim-runc-v2 -namespace moby -id ${c.id} -address /run/containerd/containerd.sock`, 0, 0.1, 1, Date.now(), 'containerd-shim')
-  const main = host.spawn(/^\d+$/.test(proc.user) ? proc.user : proc.user === 'root' ? 'root' : proc.user, proc.cmd, 0.2, 0.4, shim.pid, Date.now(), proc.comm)
+  const shim = host.spawn('root', `/usr/bin/containerd-shim-runc-v2 -namespace moby -id ${c.id} -address /run/containerd/containerd.sock`, 0, 0.1, 1, vnow(), 'containerd-shim')
+  const main = host.spawn(/^\d+$/.test(proc.user) ? proc.user : proc.user === 'root' ? 'root' : proc.user, proc.cmd, 0.2, 0.4, shim.pid, vnow(), proc.comm)
   c.hostPids.push(shim.pid, main.pid)
-  for (const ch of proc.children ?? []) c.hostPids.push(host.spawn(ch.user, ch.cmd, 0, 0.2, main.pid, Date.now(), ch.comm).pid)
-  for (const p of c.ports) c.hostPids.push(host.spawn('root', `/usr/bin/docker-proxy -proto ${p.proto} -host-ip ${p.hostIp} -host-port ${p.hostPort} -container-ip ${c.networks[0]?.ip ?? ''} -container-port ${p.containerPort} -use-listen-fd`, 0, 0.1, 1, Date.now(), 'docker-proxy').pid)
+  for (const ch of proc.children ?? []) c.hostPids.push(host.spawn(ch.user, ch.cmd, 0, 0.2, main.pid, vnow(), ch.comm).pid)
+  for (const p of c.ports) c.hostPids.push(host.spawn('root', `/usr/bin/docker-proxy -proto ${p.proto} -host-ip ${p.hostIp} -host-port ${p.hostPort} -container-ip ${c.networks[0]?.ip ?? ''} -container-port ${p.containerPort} -use-listen-fd`, 0, 0.1, 1, vnow(), 'docker-proxy').pid)
   // Adentro del contenedor, el proceso principal es el 1.
   const cs = c.sys!
-  cs.procs = [{ pid: 1, ppid: 0, user: proc.user, cmd: proc.cmd, comm: proc.comm, cpu: 0.2, mem: 0.4, stat: 'Ss', start: Date.now() }]
+  cs.procs = [{ pid: 1, ppid: 0, user: proc.user, cmd: proc.cmd, comm: proc.comm, cpu: 0.2, mem: 0.4, stat: 'Ss', start: vnow() }]
   let pid = 29
-  for (const ch of proc.children ?? []) cs.procs.push({ pid: pid++, ppid: 1, user: ch.user, cmd: ch.cmd, comm: ch.comm, cpu: 0, mem: 0.2, stat: 'S', start: Date.now() })
+  for (const ch of proc.children ?? []) cs.procs.push({ pid: pid++, ppid: 1, user: ch.user, cmd: ch.cmd, comm: ch.comm, cpu: 0, mem: 0.2, stat: 'S', start: vnow() })
 }
 
 /** Arranca (o vuelve a arrancar) un contenedor. */
@@ -433,10 +447,17 @@ async function start(host: System, st: DockerState, c: Container): Promise<void>
   cs.lab = [host, ...peersOf(st, c).map((o) => o.sys!)]
   for (const o of peersOf(st, c)) if (!o.sys!.lab.includes(cs)) o.sys!.lab.push(cs)
   if (!host.lab.includes(cs)) host.lab.push(cs)
+  // Lo que runc revisa antes de arrancar: el usuario y el programa.
+  c.startError = startProblem(c)
+  if (c.startError) {
+    c.state = 'created'
+    c.exitCode = c.startError.code
+    return
+  }
   const dataVol = c.mounts.find((m) => m.type === 'volume' && /\/var\/lib\/(postgresql|mysql)/.test(m.target))
   const vol = dataVol ? st.volumes.get(dataVol.source) : undefined
   c.state = 'running'
-  c.startedAt = Date.now()
+  c.startedAt = vnow()
   c.oomKilled = false
   c.stoppedByUser = false
   const r = await bootContainer(
@@ -477,11 +498,45 @@ async function start(host: System, st: DockerState, c: Container): Promise<void>
   c.health = c.healthcheck && c.healthcheck.test[0] !== 'NONE' ? { status: 'starting', failing: 0, log: [] } : undefined
 }
 
+function canExec(sys: System, path: string): boolean {
+  try {
+    const node = sys.vfs.stat(path, ROOT_CRED)
+    return node.type === 'file' && (node.mode & 0o111) !== 0
+  } catch {
+    return false
+  }
+}
+
+/** Si runc no puede arrancar el proceso: el usuario no existe o el programa no está. */
+function startProblem(c: Container): Container['startError'] {
+  const cs = c.sys!
+  const u = c.user?.split(':')[0]
+  if (u && !/^\d+$/.test(u) && !cs.users.has(u)) return { code: 126, msg: `unable to find user ${u}: no matching entries in passwd file`, oci: false }
+  if (!['app', 'runtime', 'shell'].includes(c.image.kind)) return undefined
+  const argv = [...c.entrypoint, ...c.cmd]
+  if (!argv.length) return c.image.os === 'scratch' || c.image.os === 'distroless' ? { code: 127, msg: 'no command specified', oci: false } : undefined
+  const exe = argv[0]
+  const base = exe.split('/').pop()!
+  if (exe.includes('/')) {
+    if (canExec(cs, exe) || (cs.commandSet?.has(base) && /^\/(usr\/)?(local\/)?s?bin\//.test(exe))) return undefined
+    return { code: 127, msg: cs.vfs.exists(exe) ? `exec: "${exe}": permission denied` : `exec: "${exe}": stat ${exe}: no such file or directory`, oci: true }
+  }
+  const dirs = (c.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin').split(':')
+  if (cs.commandSet?.has(exe) || dirs.some((d) => canExec(cs, `${d}/${exe}`))) return undefined
+  return { code: 127, msg: `exec: "${exe}": executable file not found in $PATH`, oci: true }
+}
+
+/** El mensaje de docker run / docker start cuando el contenedor no pudo arrancar. */
+function startErrorText(c: Container): string {
+  const e = c.startError!
+  return e.oci ? `failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: ${e.msg}: unknown` : e.msg
+}
+
 function exitContainer(host: System, st: DockerState, c: Container, code: number, oom = false) {
   c.state = 'exited'
   c.exitCode = code
   c.oomKilled = oom
-  c.finishedAt = Date.now()
+  c.finishedAt = vnow()
   setHostProcs(host, c, undefined)
   if (c.sys) {
     c.sys.services.clear()
@@ -493,7 +548,7 @@ function exitContainer(host: System, st: DockerState, c: Container, code: number
   const p = c.restart
   if (!c.stoppedByUser && (p.name === 'always' || p.name === 'unless-stopped' || (p.name === 'on-failure' && code !== 0 && (!p.max || c.restartCount < p.max)))) {
     c.state = 'restarting'
-    c.lastTry = Date.now()
+    c.lastTry = vnow()
   }
   if (c.autoRemove && c.state === 'exited') removeContainer(host, st, c, true)
 }
@@ -517,12 +572,33 @@ function removeVolume(host: System, st: DockerState, name: string) {
 /** Lo que pasa solo: reintentos de los contenedores con política de reinicio y su salud. */
 async function tick(host: System, st: DockerState) {
   for (const c of [...st.containers]) {
-    if (c.state === 'restarting' && Date.now() - (c.lastTry ?? 0) >= 0) {
+    // Docker espera cada vez más entre un reinicio y el siguiente (100 ms, 200 ms, 400 ms... hasta 1 minuto).
+    if (c.state === 'restarting' && vnow() - (c.lastTry ?? 0) >= Math.min(60_000, 100 * 2 ** c.restartCount)) {
       c.restartCount++
       await start(host, st, c)
     }
-    if (c.state === 'running' && c.healthcheck && c.health) await checkHealth(c)
+    if (c.state === 'running' && c.healthcheck && c.health) {
+      const iv = durationMs(c.healthcheck.interval) ?? 30_000
+      let n = 0
+      c.health.next ??= (c.startedAt ?? vnow()) + iv
+      while (c.state === 'running' && c.health && vnow() >= c.health.next && n++ < 6) {
+        await checkHealth(c)
+        c.health.next += iv
+      }
+    }
   }
+}
+
+/** "30s", "1m30s", "500ms" → milisegundos. */
+export function durationMs(v: string | undefined): number | undefined {
+  if (!v) return undefined
+  let total = 0
+  let ok = false
+  for (const m of v.matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h)/g)) {
+    ok = true
+    total += Number(m[1]) * { ms: 1, s: 1000, m: 60_000, h: 3_600_000 }[m[2] as 'ms' | 's' | 'm' | 'h']
+  }
+  return ok ? total : undefined
 }
 
 function refresh(host: System, st: DockerState) {
@@ -537,14 +613,15 @@ async function checkHealth(c: Container) {
   const cmd = test[0] === 'CMD-SHELL' ? test.slice(1).join(' ') : test[0] === 'CMD' ? test.slice(1).map((a) => (/\s/.test(a) ? `'${a}'` : a)).join(' ') : test.join(' ')
   const r = await runIn(c, cmd)
   const h = c.health!
-  h.log.push({ start: Date.now(), code: r.code, out: r.out })
+  h.log.push({ start: vnow(), code: r.code, out: r.out })
   if (h.log.length > 5) h.log.shift()
   if (r.code === 0) {
     h.status = 'healthy'
     h.failing = 0
-  } else {
+  } else if (vnow() - (c.startedAt ?? 0) >= (durationMs(hc.startPeriod) ?? 0)) {
+    // Las fallas durante start-period no cuentan; después, a las "retries" seguidas queda unhealthy.
     h.failing++
-    if (h.failing >= (hc.retries ?? 3) || h.status === 'healthy') h.status = 'unhealthy'
+    if (h.failing >= (hc.retries ?? 3)) h.status = 'unhealthy'
   }
 }
 
@@ -576,7 +653,7 @@ SERVERS.push((host, port) => {
     const p = c.ports.find((x) => x.hostPort === port && x.proto === 'tcp')
     if (!p) continue
     const ep = endpointAt(c.sys!, p.containerPort, c.networks[0]?.ip ?? '0.0.0.0')
-    if (!ep) return { name: 'docker-proxy', handle: () => ({ status: 502, headers: [], body: '', reset: true }) as never }
+    if (!ep) return { name: 'docker-proxy', handle: () => ({ status: 502, headers: [], body: '', reset: true }) }
     const net = STATE.get(host)!.networks.get(c.networks[0]?.network ?? 'bridge')
     return { name: ep.name, handle: (req) => ep.handle({ ...req, clientIp: net?.gateway ?? '172.17.0.1', localIp: c.networks[0]?.ip ?? '', port: p.containerPort }) }
   }
@@ -595,7 +672,7 @@ SERVICE_CHECKS['docker'] = (ctx) => {
     const cd = sys.services.get('containerd')
     if (cd) {
       cd.active = true
-      cd.since = Date.now()
+      cd.since = vnow()
       cd.pid = sys.spawnService('containerd').pid
     }
   }
@@ -617,7 +694,7 @@ SERVICE_STOPS['docker'] = (sys) => {
   for (const c of st.containers) {
     if (c.state !== 'running' && c.state !== 'restarting') continue
     const manual = c.stoppedByUser
-    exitContainerQuiet(sys, st, c, c.image.kind === 'shell' || /^(sleep|tail)/.test(c.cmd.join(' ')) ? 137 : 0)
+    exitContainerQuiet(sys, st, c, ignoresTerm(c) ? 137 : 0)
     c.stoppedByUser = manual
   }
 }
@@ -632,7 +709,7 @@ System.refreshHooks.push((sys) => {
 // ---------------------------------------------------------------------------------------
 
 function ago(ms: number): string {
-  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+  const s = Math.max(0, Math.floor((vnow() - ms) / 1000))
   if (s < 1) return 'Less than a second'
   if (s < 60) return `${s} second${s === 1 ? '' : 's'}`
   const m = Math.floor(s / 60)
@@ -649,7 +726,9 @@ function ago(ms: number): string {
 function size(mb: number): string {
   if (mb >= 1000) return `${(mb / 1000).toFixed(mb >= 10000 ? 1 : 2).replace(/\.?0+$/, '')}GB`
   if (mb >= 1) return `${Math.round(mb * 10) / 10}MB`.replace('.0MB', 'MB')
-  return `${Math.round(mb * 1000)}kB`
+  const bytes = Math.round(mb * 1e6)
+  if (bytes < 1000) return `${bytes}B`
+  return `${Math.round(bytes / 10) / 100}kB`
 }
 
 /** Como el tabwriter de Docker: columnas separadas por al menos tres espacios. */
@@ -673,10 +752,10 @@ function portsText(c: Container): string {
 }
 
 function statusText(c: Container): string {
-  if (c.state === 'running') return `Up ${ago(c.startedAt ?? Date.now())}${c.health ? ` (${c.health.status === 'starting' ? 'health: starting' : c.health.status})` : ''}`
-  if (c.state === 'restarting') return `Restarting (${c.exitCode}) ${ago(c.finishedAt ?? Date.now())} ago`
+  if (c.state === 'running') return `Up ${ago(c.startedAt ?? vnow())}${c.health ? ` (${c.health.status === 'starting' ? 'health: starting' : c.health.status})` : ''}`
+  if (c.state === 'restarting') return `Restarting (${c.exitCode}) ${ago(c.finishedAt ?? vnow())} ago`
   if (c.state === 'created') return 'Created'
-  return `Exited (${c.exitCode}) ${ago(c.finishedAt ?? Date.now())} ago`
+  return `Exited (${c.exitCode}) ${ago(c.finishedAt ?? vnow())} ago`
 }
 
 function commandText(c: Container): string {
@@ -1061,7 +1140,7 @@ export interface CreateSpec {
 export function createContainer(st: DockerState, s: CreateSpec): Container | string {
   const name = s.name ?? randomName(st)
   const dup = st.containers.find((c) => c.name === name)
-  const id = hex64(`ctr:${name}:${st.seq++}:${Date.now()}`)
+  const id = hex64(`ctr:${name}:${st.seq++}:${vnow()}`)
   if (dup) return `Conflict. The container name "/${name}" is already in use by container "${dup.id}". You have to remove (or rename) that container to be able to reuse that name.`
   for (const n of s.networks) if (!st.networks.has(n.name)) return `network ${n.name} not found`
   const nets = s.networks.length ? s.networks : [{ name: 'bridge', aliases: [] }]
@@ -1087,7 +1166,7 @@ export function createContainer(st: DockerState, s: CreateSpec): Container | str
     name,
     imageRef: s.imageRef,
     image: s.image,
-    created: Date.now(),
+    created: vnow(),
     entrypoint: s.entrypoint ?? s.image.config.entrypoint ?? [],
     cmd: s.cmd && s.cmd.length ? s.cmd : s.entrypoint ? [] : (s.image.config.cmd ?? []),
     env: { ...s.image.config.env, ...s.env },
@@ -1136,7 +1215,7 @@ function parseMounts(ctx: CommandContext, vols: string[], mounts: string[]): Mou
   for (const v of vols) {
     const parts = v.split(':')
     if (parts.length === 1) {
-      out.push({ type: 'volume', source: hex64(`anonv:${v}:${Date.now()}`), target: normalizePath(parts[0]), ro: false })
+      out.push({ type: 'volume', source: hex64(`anonv:${v}:${vnow()}`), target: normalizePath(parts[0]), ro: false })
       continue
     }
     const [src, dst, opt] = parts
@@ -1158,7 +1237,7 @@ function parseMounts(ctx: CommandContext, vols: string[], mounts: string[]): Mou
       const abs = ctx.sh.resolve(src)
       if (!ctx.sys.vfs.exists(abs)) return `invalid mount config for type "bind": bind source path does not exist: ${abs}`
       out.push({ type, source: abs, target: dst, ro: kv.readonly === 'true' || kv.ro === 'true' })
-    } else out.push({ type, source: src || hex64(`anonm:${dst}:${Date.now()}`), target: dst, ro: kv.readonly === 'true' || kv.ro === 'true' })
+    } else out.push({ type, source: src || hex64(`anonm:${dst}:${vnow()}`), target: dst, ro: kv.readonly === 'true' || kv.ro === 'true' })
   }
   return out
 }
@@ -1301,6 +1380,12 @@ async function startAndAttach(ctx: CommandContext, st: DockerState, c: Container
     return 0
   }
   await start(host, st, c)
+  if (c.startError) {
+    if (detach) ctx.out(`${c.id}\n`)
+    ctx.err(`docker: Error response from daemon: ${startErrorText(c)}\n\nRun 'docker run --help' for more information\n`)
+    if (c.autoRemove) removeContainer(host, st, c, true)
+    return c.startError.code
+  }
   if (detach) {
     ctx.out(`${c.id}\n`)
     return 0
@@ -1572,7 +1657,7 @@ function cmdLogs(ctx: CommandContext, st: DockerState, args: string[]): number {
   if (c.image.kind === 'nginx' && c.sys) {
     try {
       const acc = c.sys.vfs.readFile('/var/log/nginx/access.log', ROOT_CRED).split('\n').filter(Boolean)
-      lines = [...lines, ...acc.map((line) => ({ t: Date.now(), err: false, line }))]
+      lines = [...lines, ...acc.map((line) => ({ t: vnow(), err: false, line }))]
     } catch {
       // sin access.log
     }
@@ -1622,6 +1707,11 @@ async function cmdStopLike(ctx: CommandContext, st: DockerState, verb: 'stop' | 
           }
         }
         await start(ctx.sys, st, c)
+        if (c.startError) {
+          ctx.err(`Error response from daemon: ${startErrorText(c)}\nError: failed to start containers: ${ref}\n`)
+          code = 1
+          continue
+        }
       }
       ctx.out(`${ref}\n`)
       continue
@@ -1637,8 +1727,8 @@ async function cmdStopLike(ctx: CommandContext, st: DockerState, verb: 'stop' | 
       continue
     }
     // Un shell o un sleep como PID 1 no atiende SIGTERM: docker espera 10 s y lo mata (137).
-    const ignoresTerm = c.image.kind === 'shell' || /^(sleep|tail)/.test(c.cmd.join(' '))
-    const exit = verb === 'kill' ? 137 : ignoresTerm ? 137 : 0
+    const exit = verb === 'kill' ? 137 : ignoresTerm(c) ? 137 : 0
+    if (exit === 137 && verb !== 'kill') for (const h of System.sleepHooks) h(ctx.sys, Number(opt(args, '-t', '--time') ?? 10))
     c.stoppedByUser = verb !== 'restart'
     if (c.image.kind === 'nginx') log(c, [{ err: true, line: `${new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/-/g, '/')} [notice] 1#1: signal 3 (SIGQUIT) received, shutting down` }])
     if (c.image.kind === 'postgres') log(c, ['LOG:  received fast shutdown request', 'LOG:  aborting any active transactions', 'LOG:  database system is shut down'].map((l) => ({ err: true, line: `${new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, '.000 UTC')} [1] ${l}` })))
@@ -1647,6 +1737,12 @@ async function cmdStopLike(ctx: CommandContext, st: DockerState, verb: 'stop' | 
     ctx.out(`${ref}\n`)
   }
   return code
+}
+
+/** El proceso principal no termina con SIGTERM: un shell (CMD en forma de texto) o un sleep. */
+function ignoresTerm(c: Container): boolean {
+  const pid1 = c.sys?.procs.find((p) => p.pid === 1)
+  return c.image.kind === 'shell' || /^(sleep|tail)/.test(c.cmd.join(' ')) || pid1?.comm === 'sh' || /^\/bin\/sh -c/.test(pid1?.cmd ?? '')
 }
 
 /** Parar sin aplicar la política de reinicio (lo paró una persona). */
@@ -1666,7 +1762,7 @@ function cmdVolume(ctx: CommandContext, st: DockerState, args: string[]): number
   const host = ctx.sys
   switch (sub) {
     case 'create': {
-      const name = positional(rest, ['-d', '--driver', '--label', '-o', '--opt'])[0] ?? hex64(`vol:${Date.now()}`)
+      const name = positional(rest, ['-d', '--driver', '--label', '-o', '--opt'])[0] ?? hex64(`vol:${vnow()}`)
       if (!st.volumes.has(name)) st.volumes.set(name, { name, created: new Date().toISOString(), labels: {}, anonymous: false })
       host.vfs.mkdirp(`/var/lib/docker/volumes/${name}/_data`, ROOT_CRED)
       ctx.out(`${name}\n`)
@@ -2021,6 +2117,7 @@ register('docker', {
           printJson(ctx, out, opt(rest, '-f', '--format'))
           return 0
         }
+        if (c0 === 'history' && DOCKER_SUBCOMMANDS['history']) return DOCKER_SUBCOMMANDS['history'](ctx, st, rest.slice(1))
         if (c0 === 'history') {
           const img = findLocal(st, rest[1] ?? '')
           if (!img) {
@@ -2038,8 +2135,8 @@ register('docker', {
           st.images = st.images.filter((i) => !gone.includes(i))
           return 0
         }
-        if (c0 === 'tag') {
-          ctx.args = ['tag', ...rest.slice(1)]
+        if (c0 === 'tag' || c0 === 'build' || c0 === 'push') {
+          ctx.args = [c0, ...rest.slice(1)]
           return this.run(ctx)
         }
         ctx.err(`docker: unknown command: docker image ${c0 ?? ''}\n`)
@@ -2178,6 +2275,7 @@ export function catalogImage(st: DockerState, ref: string): LocalImage | undefin
 System.initHooks.push((sys, state) => {
   const d = state.docker
   if (!d) return
+  CURRENT = sys
   for (const p of DOCKER_PKGS) sys.installPackage(p, true)
   for (const name of ['containerd', 'docker']) {
     const s = sys.services.get(name)

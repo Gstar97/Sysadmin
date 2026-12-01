@@ -172,10 +172,68 @@ register('useradd', {
   },
 })
 
+/** adduser y addgroup de BusyBox (Alpine): adduser -D -u 10001 -G app app, addgroup -S app. */
+function busyboxAccounts(ctx: CommandContext, what: 'user' | 'group'): number {
+  const sys = ctx.sys
+  if (ctx.sh.cred.uid !== 0) {
+    ctx.err(`${what === 'user' ? 'adduser' : 'addgroup'}: permission denied (are you root?)\n`)
+    return 1
+  }
+  const a = parseArgs(ctx.args, { flags: { D: ['D'], S: ['S'], H: ['H'] }, values: { u: ['u'], g: ['g'], G: ['G'], h: ['h'], s: ['s'] } })
+  const [name, group] = a.rest
+  if (!name) {
+    ctx.err(`BusyBox v1.37.0 (2025-10-06 17:52:19 UTC) multi-call binary.\n\nUsage: ${what === 'user' ? 'adduser [OPTIONS] USER [GROUP]' : 'addgroup [-g GID] [-S] [USER] GROUP'}\n`)
+    return 1
+  }
+  if (what === 'group') {
+    if (group) {
+      sys.addMember(group, name)
+    } else {
+      if (sys.groups.has(name)) {
+        ctx.err(`addgroup: group '${name}' in use\n`)
+        return 1
+      }
+      sys.addGroup(name, a.values.has('g') ? Number(a.values.get('g')) : a.flags.has('S') ? 101 + sys.groups.size : undefined)
+    }
+    sys.syncAccountFiles()
+    return 0
+  }
+  if (group && !a.flags.has('D') && sys.users.has(name)) {
+    sys.addMember(group, name)
+    sys.syncAccountFiles()
+    return 0
+  }
+  if (sys.users.has(name)) {
+    ctx.err(`adduser: user '${name}' in use\n`)
+    return 1
+  }
+  const g = a.values.get('G')
+  if (g && !sys.groups.has(g)) {
+    ctx.err(`adduser: unknown group ${g}\n`)
+    return 1
+  }
+  const uid = a.values.has('u') ? Number(a.values.get('u')) : undefined
+  const user = sys.addUser(name, { shell: a.values.get('s') ?? (a.flags.has('S') ? '/sbin/nologin' : '/bin/sh'), createHome: !a.flags.has('H'), uid, home: a.values.get('h'), gid: g ? sys.groups.get(g)!.gid : undefined, system: a.flags.has('S') })
+  user.hasPassword = !a.flags.has('D') && !a.flags.has('S')
+  user.locked = !user.hasPassword
+  sys.syncAccountFiles()
+  return 0
+}
+
+register('addgroup', {
+  usage: 'addgroup [-g GID] [-S] GRUPO  |  addgroup USUARIO GRUPO',
+  path: '/usr/sbin',
+  run(ctx) {
+    if (ctx.sys.containerInfo?.os === 'alpine') return busyboxAccounts(ctx, 'group')
+    return ctx.sh.invoke(['groupadd', ...ctx.args.filter((x) => x !== '--system')], { stdin: ctx.stdin, out: ctx.out, err: ctx.err, isTTY: ctx.isTTY }) as Promise<number>
+  },
+})
+
 register('adduser', {
   usage: 'adduser [--disabled-password] USER  |  adduser USER GROUP',
   path: '/usr/sbin',
   run(ctx) {
+    if (ctx.sys.containerInfo?.os === 'alpine') return busyboxAccounts(ctx, 'user')
     if (ctx.sys.distro !== 'ubuntu') {
       // En la familia Red Hat, adduser es un enlace a useradd.
       return ctx.sh.invoke(['useradd', ...ctx.args], { stdin: ctx.stdin, out: ctx.out, err: ctx.err, isTTY: ctx.isTTY }) as Promise<number>

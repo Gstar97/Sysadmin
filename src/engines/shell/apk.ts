@@ -36,7 +36,7 @@ register('apk', {
     const sub = args.find((a) => !a.startsWith('-'))
     const names = args.filter((a) => !a.startsWith('-') && a !== sub)
     const noCache = args.includes('--no-cache')
-    const installed = (sys.apkInstalled ??= new Set())
+    const installed = apkInstalled(sys)
     if (args.includes('--version') || args.includes('-V')) {
       ctx.out('apk-tools 3.0.3, compiled for x86_64.\n')
       return 0
@@ -59,7 +59,7 @@ register('apk', {
           ctx.err('2 unavailable, 0 stale; 15 distinct packages available\n')
           return 2
         }
-        sys.apkIndex = true
+        writeIndex(sys)
         const v = alpineVersion(sys)
         const short = v.split('.').slice(0, 2).join('.')
         ctx.out(`v${v}-1-g4b2a9c1 [https://dl-cdn.alpinelinux.org/alpine/v${short}/main]\nv${v}-3-g0d8a2f7 [https://dl-cdn.alpinelinux.org/alpine/v${short}/community]\nOK: 26437 distinct packages available\n`)
@@ -72,8 +72,9 @@ register('apk', {
         }
         if (noCache) {
           if (!fetchIndex()) return 1
-        } else if (!sys.apkIndex) {
+        } else if (!hasIndex(sys)) {
           // Sin índice (la imagen no lo trae) no conoce ningún paquete.
+          for (const u of indexUrls(sys)) ctx.err(`WARNING: opening from cache ${u.replace(/\/x86_64\/APKINDEX\.tar\.gz$/, '')}: No such file or directory\n`)
           ctx.err(`ERROR: unable to select packages:\n${names.map((n) => `  ${n} (no such package):\n    required by: world[${n}]`).join('\n')}\n`)
           return names.length
         }
@@ -95,7 +96,9 @@ register('apk', {
             sys.commandSet?.add(c)
             sys.vfs.writeFile(`/usr/bin/${c}`, '\x7fELF\x02\x01\x01', ROOT_CRED, { mode: 0o755 })
           }
+          sized(sys, `/usr/lib/apk-pkgs/${n}`, APK_MB[n] ?? 0.6)
         }
+        saveInstalled(sys, installed)
         if (list.length) ctx.out(`Executing busybox-${BUSYBOX}.trigger\n${list.includes('ca-certificates') ? 'Executing ca-certificates-20251003-r0.trigger\n' : ''}`)
         ctx.out(`OK: ${Math.round(8 + installed.size * 1.6)} MiB in ${15 + installed.size} packages\n`)
         return 0
@@ -105,6 +108,7 @@ register('apk', {
           if (!installed.has(n)) continue
           installed.delete(n)
           for (const c of ALPINE_PKGS[n]?.commands ?? []) sys.commandSet?.delete(c)
+          saveInstalled(sys, installed)
           ctx.out(`(1/1) Purging ${n} (${ALPINE_PKGS[n]?.version ?? ''})\n`)
         }
         ctx.out(`OK: ${Math.round(8 + installed.size * 1.6)} MiB in ${15 + installed.size} packages\n`)
@@ -120,10 +124,68 @@ register('apk', {
   },
 })
 
+// ---------------------------------------------------------------------------------------
+// Lo que queda en el disco (y en la capa de la imagen)
+// ---------------------------------------------------------------------------------------
+
+const APK_MB: Record<string, number> = { python3: 44.8, nodejs: 58.2, npm: 9.4, 'build-base': 187, git: 14.6, bash: 1.4, 'postgresql18-client': 3.9, 'postgresql-client': 3.9, curl: 0.3, libcurl: 0.8, vim: 3.6, openssl: 1.8, 'icu-libs': 37.9 }
+
+function sized(sys: System, path: string, mb: number) {
+  sys.vfs.mkdirp(path.slice(0, path.lastIndexOf('/')), ROOT_CRED)
+  sys.vfs.writeFile(path, '', ROOT_CRED)
+  sys.vfs.stat(path, ROOT_CRED).size = Math.round(mb * 1e6)
+}
+
+const APK_DB = '/lib/apk/db/installed'
+function apkInstalled(sys: System): Set<string> {
+  try {
+    return new Set([...sys.vfs.readFile(APK_DB, ROOT_CRED).matchAll(/^P:(.+)$/gm)].map((m) => m[1]))
+  } catch {
+    return new Set()
+  }
+}
+function saveInstalled(sys: System, set: Set<string>) {
+  sys.vfs.mkdirp('/lib/apk/db', ROOT_CRED)
+  sys.vfs.writeFile(APK_DB, [...set].map((n) => `P:${n}\nV:${ALPINE_PKGS[n]?.version ?? ALPINE_LIBS[n] ?? '1.0-r0'}\n`).join('\n'), ROOT_CRED)
+}
+function hasIndex(sys: System): boolean {
+  try {
+    return sys.vfs.readdir('/var/cache/apk', ROOT_CRED).some((f) => f.startsWith('APKINDEX'))
+  } catch {
+    return false
+  }
+}
+function writeIndex(sys: System) {
+  sized(sys, '/var/cache/apk/APKINDEX.4c3a1f5e.tar.gz', 1.4)
+  sized(sys, '/var/cache/apk/APKINDEX.9d2b07c1.tar.gz', 1.2)
+}
+
+/** Lo que pesa un paquete de apt instalado en un contenedor (y los recomendados, si no se pidió --no-install-recommends). */
+export function aptWeights(sys: System, names: string[], recommends: boolean) {
+  for (const n of names) {
+    sized(sys, `/usr/share/doc/${n}/changelog.Debian.gz`, APT_MB[n] ?? 4.2)
+    if (recommends && RECOMMENDS[n]) sized(sys, `/usr/share/doc/${n}-recommends/README`, RECOMMENDS[n])
+  }
+}
+const APT_MB: Record<string, number> = { curl: 1.3, 'ca-certificates': 0.6, git: 38.5, 'build-essential': 214, 'libpq-dev': 3.1, procps: 2.4, vim: 39.8, nodejs: 71.2, python3: 22.4 }
+const RECOMMENDS: Record<string, number> = { curl: 4.6, git: 52.3, vim: 8.1, 'build-essential': 96.4, python3: 14.2, nodejs: 31.0 }
+
+/** ¿La lista de paquetes de apt está bajada? (la imagen viene sin ella). */
+export function aptListsPresent(sys: System): boolean {
+  try {
+    return sys.vfs.readdir('/var/lib/apt/lists', ROOT_CRED).some((f) => f !== 'partial' && f !== 'lock' && f !== 'auxfiles')
+  } catch {
+    return false
+  }
+}
+
 // apt-get update adentro de un contenedor: los mirrors de Debian (o de Ubuntu) y la lista que faltaba.
 System.aptUpdateHooks.unshift((sys) => {
   if (!sys.containerInfo) return undefined
   sys.aptListsEmpty = false
+  const deb = sys.containerInfo.os === 'ubuntu' ? 'archive.ubuntu.com_ubuntu_dists_noble' : 'deb.debian.org_debian_dists_trixie'
+  sized(sys, `/var/lib/apt/lists/${deb}_main_binary-amd64_Packages.lz4`, 41.7)
+  sized(sys, `/var/lib/apt/lists/${deb}_InRelease`, 0.15)
   if (!sys.internet) return { out: '', err: 'Ign:1 http://deb.debian.org/debian trixie InRelease\nErr:1 http://deb.debian.org/debian trixie InRelease\n  Temporary failure resolving \'deb.debian.org\'\nW: Some index files failed to download. They have been ignored, or old ones used instead.\n', code: 100 }
   if (sys.containerInfo.os === 'ubuntu')
     return { out: 'Get:1 http://archive.ubuntu.com/ubuntu noble InRelease [256 kB]\nGet:2 http://security.ubuntu.com/ubuntu noble-security InRelease [126 kB]\nGet:3 http://archive.ubuntu.com/ubuntu noble/main amd64 Packages [1808 kB]\nGet:4 http://archive.ubuntu.com/ubuntu noble/universe amd64 Packages [19.3 MB]\nFetched 21.5 MB in 3s (7140 kB/s)\nReading package lists... Done\n', err: '', code: 0 }

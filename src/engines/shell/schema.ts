@@ -32,6 +32,7 @@ export const appSpecSchema = z.strictObject({
   salud: z.string().optional(),
   arranque: z.array(z.string()).optional(),
   error_base: z.string().optional(),
+  paquetes: z.array(z.string()).optional(),
 })
 
 const stateShape = {

@@ -8,8 +8,10 @@
 import { System, type Service } from './system'
 import { UBUNTU_PACKAGES } from './packages'
 import { DEBIAN_EXTRA } from '../containers/pkgs'
+import { aptListsPresent } from './apk'
+import { installedPyModules, PYPI } from './pytools'
 import { bashStateSchema } from './schema'
-import { ROOT_CRED, VFS } from './vfs'
+import { normalizePath, ROOT_CRED, VFS } from './vfs'
 import { web } from './http'
 import { reach } from './http'
 import { attachServer, dbServer, newDb, type DbServer } from './db/engine'
@@ -32,6 +34,8 @@ export interface AppSpec {
   arranque?: string[]
   /** Mensaje cuando no llega a la base. */
   error_base?: string
+  /** Paquetes de Python que importa (si no, los de requirements.txt). */
+  paquetes?: string[]
 }
 
 /** Una imagen en el equipo: una del catálogo o una construida con docker build. */
@@ -49,7 +53,9 @@ export interface LocalImage {
   commands: string[]
   vulns: ImageSpec['vulns']
   /** Archivos que agregó el Dockerfile (COPY, ADD, RUN que escribe). */
-  files: Record<string, { content: string; mode?: number; owner?: string }>
+  files: Record<string, ImageFile>
+  /** Archivos de la base que borró algún RUN. */
+  removed?: string[]
   /** Usuarios que creó el Dockerfile (useradd, adduser). */
   users: { name: string; uid: number }[]
   app?: AppSpec
@@ -58,6 +64,16 @@ export interface LocalImage {
   history: { created: string; createdBy: string; sizeMb: number; comment?: string }[]
   /** Base de la que salió (para trivy y docker history). */
   base?: string
+}
+
+export interface ImageFile {
+  content: string
+  mode?: number
+  /** Nombre de usuario o "uid:gid". */
+  owner?: string
+  /** Tamaño en bytes (los programas simulados ocupan más que su contenido). */
+  size?: number
+  type?: 'file' | 'dir' | 'link'
 }
 
 export interface Mount {
@@ -241,6 +257,41 @@ function passwd(users: { name: string; uid: number; home: string }[], os: ImageO
   return lines.join('\n') + '\n'
 }
 
+/** Lo que agregó (o borró) el Dockerfile, encima de los archivos de la base. */
+export function applyImageFiles(sys: System, img: LocalImage) {
+  const v = sys.vfs
+  for (const p of img.removed ?? []) {
+    try {
+      v.removeTree(p, ROOT_CRED)
+    } catch {
+      // ya no estaba
+    }
+  }
+  for (const [p, f] of Object.entries(img.files).sort(([a], [b]) => a.length - b.length)) {
+    const parent = p.slice(0, p.lastIndexOf('/')) || '/'
+    v.mkdirp(parent, ROOT_CRED)
+    try {
+      if (f.type === 'dir') v.mkdirp(p, ROOT_CRED)
+      else if (f.type === 'link') {
+        if (v.exists(p, ROOT_CRED, false)) v.unlink(p, ROOT_CRED)
+        v.symlink(f.content, p, ROOT_CRED)
+        continue
+      } else v.writeFile(p, f.content, ROOT_CRED, { mode: f.mode ?? 0o644 })
+      const node = v.stat(p, ROOT_CRED)
+      if (f.mode !== undefined) node.mode = f.mode
+      if (f.size !== undefined && f.type !== 'dir') node.size = f.size
+      if (f.owner) {
+        const num = /^(\d+):(\d+)$/.exec(f.owner)
+        const u = num ? undefined : [...sys.users.values()].find((x) => x.name === f.owner || String(x.uid) === f.owner)
+        if (num) v.chown(p, Number(num[1]), Number(num[2]), ROOT_CRED)
+        else if (u) v.chown(p, u.uid, u.gid, ROOT_CRED)
+      }
+    } catch {
+      // una ruta que choca con otra (archivo donde había carpeta): se deja como está
+    }
+  }
+}
+
 /** El equipo liviano de un contenedor: solo los archivos y programas de la imagen. */
 export function makeContainerSys(b: BootInput): System {
   const img = b.image
@@ -278,19 +329,17 @@ export function makeContainerSys(b: BootInput): System {
   sys.commandSet = new Set(img.commands)
   for (const c of img.commands) v.writeFile(`/usr/bin/${c}`, '\x7fELF\x02\x01\x01', ROOT_CRED, { mode: 0o755 })
   if (img.os !== 'scratch' && img.os !== 'distroless') v.symlink(img.os === 'alpine' ? '/bin/busybox' : 'bash', '/bin/sh', ROOT_CRED)
-  // Lo que agregó el Dockerfile.
-  for (const [p, f] of Object.entries(img.files)) {
-    v.mkdirp(p.slice(0, p.lastIndexOf('/')) || '/', ROOT_CRED)
-    v.writeFile(p, f.content, ROOT_CRED, { mode: f.mode ?? 0o644 })
-    const owner = f.owner ? users.find((u) => u.name === f.owner || String(u.uid) === f.owner) : undefined
-    if (owner) v.chown(p, owner.uid, owner.uid, ROOT_CRED)
-  }
+  applyImageFiles(sys, img)
   // Paquetes: la imagen trae los suyos y nada más; la lista de apt viene vacía.
   sys.installed = new Set()
-  if (img.os === 'alpine') v.writeFile('/etc/alpine-release', `${img.osVersion}\n`, ROOT_CRED)
+  if (img.os === 'alpine') {
+    v.writeFile('/etc/alpine-release', `${img.osVersion}\n`, ROOT_CRED)
+    v.mkdirp('/var/cache/apk', ROOT_CRED)
+  }
   else if (img.os === 'debian' || img.os === 'ubuntu') {
     sys.catalog = { ...UBUNTU_PACKAGES, ...DEBIAN_EXTRA }
-    sys.aptListsEmpty = true
+    // La lista de paquetes solo está si un RUN anterior hizo apt-get update y no la borró.
+    sys.aptListsEmpty = !aptListsPresent(sys)
     sys.aptMirror = img.os === 'ubuntu' ? 'http://archive.ubuntu.com/ubuntu noble/main' : 'http://deb.debian.org/debian trixie/main'
   }
   sys.containerInfo = { id: b.id, image: img.refs[0] ?? img.id, versions: img.versions, os: img.os, shell: img.os === 'alpine' || img.os === 'scratch' ? 'sh' : 'bash' }
@@ -346,6 +395,17 @@ function copyTree(from: VFS, fromPath: string, to: VFS, toPath: string) {
 
 /** Los archivos propios de cada imagen (antes de montar volúmenes, que los tapan). */
 export function prepareImageFs(sys: System, img: LocalImage) {
+  prepareBase(sys, img)
+  // Lo del Dockerfile va encima de lo que trae la base (un COPY nginx.conf reemplaza al de la imagen).
+  applyImageFiles(sys, img)
+}
+
+function prepareBase(sys: System, img: LocalImage) {
+  const ep = img.config.entrypoint?.[0]
+  if (ep && /docker-entrypoint\.sh$/.test(ep) && !sys.vfs.exists(`/usr/local/bin/docker-entrypoint.sh`)) {
+    sys.vfs.mkdirp('/usr/local/bin', ROOT_CRED)
+    sys.vfs.writeFile('/usr/local/bin/docker-entrypoint.sh', '#!/bin/sh\nset -e\nexec "$@"\n', ROOT_CRED, { mode: 0o755 })
+  }
   if (img.kind === 'nginx') setupNginx(sys)
   if (img.kind === 'postgres') {
     sys.vfs.mkdirp('/var/lib/postgresql', ROOT_CRED)
@@ -562,6 +622,56 @@ async function bootApp(sys: System, b: BootInput, app: AppSpec): Promise<BootRes
   const env = b.env
   const logs: BootResult['logs'] = []
   const stamp = () => `[${new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' +0000')}] [1]`
+  // CMD en forma de texto: /bin/sh -c "gunicorn app:app" (el shell queda como PID 1).
+  const shellForm = /(^|\/)sh$/.test(b.cmd[0] ?? '') && b.cmd[1] === '-c'
+  const argv = shellForm ? (b.cmd[2] ?? '').split(/\s+/).filter(Boolean) : b.cmd
+  const wd = b.workdir ?? b.image.config.workdir ?? '/'
+  const gunicorn = argv.findIndex((a) => /(^|\/)gunicorn$/.test(a))
+  const uvicorn = argv.findIndex((a) => /(^|\/)uvicorn$/.test(a))
+  const pyFile = /(^|\/)python3?$/.test(argv[0] ?? '') ? argv.slice(1).find((a) => a.endsWith('.py')) : undefined
+  const mods = installedPyModules(sys)
+  const missingPkg = (app.paquetes ?? []).map((p) => (PYPI[p]?.module ?? p.replace(/-/g, '_')).toLowerCase()).find((m) => !mods.has(m) && !mods.has(m.replace(/_/g, '-')))
+  const tb = (err: string) => ['Traceback (most recent call last):', `  File "${wd}/app.py", line 1, in <module>`, err]
+  // gunicorn: la dirección de --bind (sin --bind escucha solo en 127.0.0.1:8000, adentro del contenedor).
+  let bind = '127.0.0.1:8000'
+  if (gunicorn >= 0) {
+    const i = argv.findIndex((a) => a === '--bind' || a === '-b')
+    const eq = argv.find((a) => a.startsWith('--bind='))
+    bind = i >= 0 ? argv[i + 1] : eq ? eq.slice(7) : (/(?:--bind|-b)[ =](\S+)/.exec(env.GUNICORN_CMD_ARGS ?? '')?.[1] ?? bind)
+    const chdir = argv[argv.indexOf('--chdir') + 1]
+    const mod = argv.slice(gunicorn + 1).reverse().find((a) => /^[A-Za-z_][\w.]*:[A-Za-z_][\w()]*$/.test(a))
+    const modFile = mod ? `${normalizePath(argv.includes('--chdir') ? chdir : wd)}/${mod.split(':')[0].replace(/\./g, '/')}.py` : undefined
+    const boot = [`${stamp()} [INFO] Starting gunicorn 23.0.0`, `${stamp()} [INFO] Listening at: http://${bind} (1)`, `${stamp()} [INFO] Using worker: sync`, `${stamp().replace('[1]', '[7]')} [INFO] Booting worker with pid: 7`]
+    const fail = (err: string) => {
+      logs.push(...[...boot, `${stamp().replace('[1]', '[7]')} [ERROR] Exception in worker process`, ...tb(err), `${stamp().replace('[1]', '[7]')} [INFO] Worker exiting (pid: 7)`, `${stamp()} [ERROR] Worker (pid:7) exited with code 3`, `${stamp()} [ERROR] Shutting down: Master`, `${stamp()} [ERROR] Reason: Worker failed to boot.`].map((line) => ({ err: true, line })))
+      return { exitCode: 3, logs }
+    }
+    if (!mod) {
+      logs.push({ err: true, line: 'usage: gunicorn [OPTIONS] [APP_MODULE]\ngunicorn: error: No application module specified.' })
+      return { exitCode: 2, logs }
+    }
+    if (!modFile || !sys.vfs.exists(modFile)) return fail(`ModuleNotFoundError: No module named '${mod.split(':')[0]}'`)
+    if (missingPkg) return fail(`ModuleNotFoundError: No module named '${missingPkg}'`)
+  } else if (uvicorn >= 0) {
+    const h = argv[argv.indexOf('--host') + 1]
+    const p = argv[argv.indexOf('--port') + 1]
+    bind = `${argv.includes('--host') ? h : '127.0.0.1'}:${argv.includes('--port') ? p : '8000'}`
+    if (missingPkg) {
+      logs.push(...tb(`ModuleNotFoundError: No module named '${missingPkg}'`).map((line) => ({ err: true, line })))
+      return { exitCode: 1, logs }
+    }
+  } else if (pyFile) {
+    const abs = normalizePath(pyFile, wd)
+    if (!sys.vfs.exists(abs)) {
+      logs.push({ err: true, line: `python3: can't open file '${abs}': [Errno 2] No such file or directory` })
+      return { exitCode: 2, logs }
+    }
+    if (missingPkg) {
+      logs.push(...tb(`ModuleNotFoundError: No module named '${missingPkg}'`).map((line) => ({ err: true, line })))
+      return { exitCode: 1, logs }
+    }
+    bind = `0.0.0.0:${env.PORT ?? app.puerto}`
+  } else bind = `0.0.0.0:${env.PORT ?? app.puerto}`
   for (const r of app.requiere ?? []) {
     if (!env[r]) {
       logs.push({ err: true, line: `Error de configuración: falta la variable ${r}` })
@@ -592,11 +702,18 @@ async function bootApp(sys: System, b: BootInput, app: AppSpec): Promise<BootRes
     if (!role || (role.password ?? '') !== u.pass) return fail(`connection to server at "${u.host}" (${ip}), port ${u.port} failed: FATAL:  password authentication failed for user "${u.user}"`)
     if (!s.dbs.has(u.db)) return fail(`connection to server at "${u.host}" (${ip}), port ${u.port} failed: FATAL:  database "${u.db}" does not exist`)
   }
-  const port = Number(env.PORT ?? app.puerto)
-  logs.push(...[`${stamp()} [INFO] Starting gunicorn 23.0.0`, `${stamp()} [INFO] Listening at: http://0.0.0.0:${port} (1)`, `${stamp()} [INFO] Using worker: sync`, `[${new Date().toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' +0000')}] [7] [INFO] Booting worker with pid: 7`, ...(app.arranque ?? []).map((l) => `${stamp()} [INFO] ${l}`)].map((line) => ({ err: true, line })))
-  web(sys).apps['app'] = { escucha: `0.0.0.0:${port}`, cuerpo: app.cuerpo ?? '{"estado":"ok"}\n', eco_encabezados: false, websocket: false, demora_s: 0, codigo: 200, tipo_contenido: app.tipo_contenido ?? 'application/json' }
+  const port = Number(bind.split(':').pop())
+  const host = bind.includes(':') ? bind.slice(0, bind.lastIndexOf(':')) : '0.0.0.0'
+  const line = shellForm ? b.cmd.join(' ') : argv.join(' ')
+  if (gunicorn >= 0) logs.push(...[`${stamp()} [INFO] Starting gunicorn 23.0.0`, `${stamp()} [INFO] Listening at: http://${bind} (1)`, `${stamp()} [INFO] Using worker: sync`, `${stamp().replace('[1]', '[7]')} [INFO] Booting worker with pid: 7`, ...(app.arranque ?? []).map((l) => `${stamp()} [INFO] ${l}`)].map((l) => ({ err: true, line: l })))
+  else if (uvicorn >= 0) logs.push(...['INFO:     Started server process [1]', 'INFO:     Waiting for application startup.', 'INFO:     Application startup complete.', `INFO:     Uvicorn running on http://${bind} (Press CTRL+C to quit)`].map((l) => ({ err: true, line: l })))
+  else logs.push(...[` * Serving Flask app 'app'`, ' * Debug mode: off', 'WARNING: This is a development server. Do not use it in a production deployment. Use a production WSGI server instead.', ` * Running on all addresses (0.0.0.0)`, ` * Running on http://127.0.0.1:${port}`, ` * Running on http://${b.ip}:${port}`, 'Press CTRL+C to quit', ...(app.arranque ?? [])].map((l) => ({ err: true, line: l })))
+  web(sys).apps['app'] = { escucha: `${host}:${port}`, cuerpo: app.cuerpo ?? '{"estado":"ok"}\n', eco_encabezados: false, websocket: false, demora_s: 0, codigo: 200, tipo_contenido: app.tipo_contenido ?? 'application/json' }
   sys.services.set('app', svc('app', [port]))
-  return { logs, proc: { cmd: `/usr/local/bin/python3 /usr/local/bin/gunicorn --bind 0.0.0.0:${port} app:app`, user: b.user ?? 'root', comm: 'gunicorn', children: [{ cmd: `/usr/local/bin/python3 /usr/local/bin/gunicorn --bind 0.0.0.0:${port} app:app`, user: b.user ?? 'root', comm: 'gunicorn' }] } }
+  const comm = gunicorn >= 0 ? 'gunicorn' : uvicorn >= 0 ? 'uvicorn' : 'python3'
+  const user = b.user ?? 'root'
+  if (shellForm) return { logs, proc: { cmd: `/bin/sh -c ${b.cmd[2]}`, user, comm: 'sh', children: [{ cmd: `/usr/local/bin/python3 /usr/local/bin/${argv.join(' ')}`, user, comm }] } }
+  return { logs, proc: { cmd: line.startsWith('/') ? line : `/usr/local/bin/python3 /usr/local/bin/${line}`, user, comm, children: gunicorn >= 0 ? [{ cmd: `/usr/local/bin/python3 /usr/local/bin/${line}`, user, comm }] : [] } }
 }
 
 /** Arranca el proceso principal del contenedor. */

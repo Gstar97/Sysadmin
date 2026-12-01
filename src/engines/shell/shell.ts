@@ -1191,6 +1191,8 @@ export class Shell {
       const path = this.resolve(name)
       const base = path.slice(path.lastIndexOf('/') + 1)
       if (/^\/(usr\/)?s?bin\//.test(path) && COMMANDS.has(base)) return this.runCommand(base, args, io)
+      // Un programa simulado en otra carpeta (/opt/venv/bin/pip): el comando con ese nombre, sabiendo de dónde se llamó.
+      if (COMMANDS.has(base) && this.isBinary(path)) return this.runFrom(path, base, args, io)
       return this.runScript(path, name, args, io, true)
     }
 
@@ -1199,9 +1201,10 @@ export class Shell {
     if (inPath && !inPath.binary) return this.runScript(inPath.path, name, args, io, true)
 
     const def = COMMANDS.get(name)
+    if (def && inPath?.binary && !/^\/(usr\/)?s?bin\//.test(inPath.path)) return this.runFrom(inPath.path, name, args, io)
     // Adentro de un contenedor solo están los programas de su imagen.
     if (this.sys.commandSet && !this.sys.commandSet.has(name)) {
-      io.err(this.sys.containerInfo?.shell === 'sh' ? `sh: ${name}: not found\n` : `bash: ${name}: command not found\n`)
+      io.err(this.notFound(name))
       return 127
     }
     if (def) {
@@ -1214,6 +1217,36 @@ export class Shell {
     }
     io.err(`bash: ${name}: command not found\n`)
     return 127
+  }
+
+  /** "command not found" como lo dice cada shell: bash, dash (/bin/sh de Debian) o el sh de BusyBox. */
+  private notFound(name: string): string {
+    const c = this.sys.containerInfo
+    if (c && /(^|\/)sh$/.test(this.scriptName)) return c.os === 'alpine' ? `${this.scriptName}: ${name}: not found\n` : `${this.scriptName}: 1: ${name}: not found\n`
+    if (c?.shell === 'sh') return `sh: ${name}: not found\n`
+    return `bash: ${name}: command not found\n`
+  }
+
+  /** Ruta con la que se llamó al programa actual cuando no está en /usr/bin (por ejemplo /opt/venv/bin/pip). */
+  execPath?: string
+
+  private isBinary(path: string): boolean {
+    try {
+      const node = this.sys.vfs.stat(path, this.cred)
+      return node.type === 'file' && node.data.startsWith('\x7fELF') && this.sys.vfs.can(node, this.cred, 1)
+    } catch {
+      return false
+    }
+  }
+
+  private async runFrom(path: string, name: string, args: string[], io: IO): Promise<number> {
+    const saved = this.execPath
+    this.execPath = path
+    try {
+      return await this.runCommand(name, args, io)
+    } finally {
+      this.execPath = saved
+    }
   }
 
   async runCommand(name: string, args: string[], io: IO): Promise<number> {

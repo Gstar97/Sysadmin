@@ -1,3 +1,4 @@
+import { aptWeights } from '../apk'
 import { COMMANDS, register, type CommandContext } from '../shell'
 import { EPEL_REPO, System } from '../system'
 import { ROOT_CRED } from '../vfs'
@@ -374,7 +375,8 @@ register(['apt', 'apt-get'], {
             if (s.enabledByDefault) ctx.out(`Created symlink /etc/systemd/system/multi-user.target.wants/${s.name}.service → /usr/lib/systemd/system/${s.name}.service.\n`)
           }
         }
-        ctx.out('Processing triggers for man-db (2.12.0-4build2) ...\n')
+        if (sys.containerInfo) aptWeights(sys, toInstall, !ctx.args.includes('--no-install-recommends'))
+        else ctx.out('Processing triggers for man-db (2.12.0-4build2) ...\n')
         aptHistory(sys, `install ${names.join(' ')}`, 'Install', toInstall.map((n) => `${n}:amd64 (${ver(sys, n)})`))
         return 0
       }

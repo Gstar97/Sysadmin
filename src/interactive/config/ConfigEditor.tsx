@@ -6,6 +6,7 @@ import { properties } from '@codemirror/legacy-modes/mode/properties'
 import { javascript } from '@codemirror/legacy-modes/mode/javascript'
 import { shell } from '@codemirror/legacy-modes/mode/shell'
 import { powerShell } from '@codemirror/legacy-modes/mode/powershell'
+import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile'
 import { linter, lintGutter, type Diagnostic as CmDiagnostic } from '@codemirror/lint'
 import type { Extension, Text } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
@@ -42,6 +43,7 @@ const FILE_NAMES: Record<ConfigLanguage, string> = {
   smbconf: '/etc/samba/smb.conf',
   inventario: 'inventario.ini',
   rsyslog: '/etc/rsyslog.d/50-remoto.conf',
+  dockerfile: 'Dockerfile',
   texto: 'archivo.txt',
 }
 
@@ -74,6 +76,8 @@ function languageFor(lang: ConfigLanguage): Extension {
       return StreamLanguage.define(powerShell)
     case 'inventario':
       return StreamLanguage.define(properties)
+    case 'dockerfile':
+      return StreamLanguage.define(dockerFile)
     case 'texto':
       return []
   }

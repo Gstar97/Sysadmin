@@ -283,9 +283,6 @@ export class System {
   commandSet?: Set<string>
   /** En un contenedor de Debian o Ubuntu: todavía no se corrió apt-get update (la imagen no trae la lista). */
   aptListsEmpty?: boolean
-  /** En un contenedor de Alpine: ya se bajó el índice de paquetes (apk update) y lo que se instaló con apk. */
-  apkIndex?: boolean
-  apkInstalled?: Set<string>
   containerDns?: (name: string) => string | undefined
   containerInfo?: { id: string; image: string; versions: Record<string, string>; os: string; shell: string; pgdata?: string }
   sysctl = new Map<string, string>()
