@@ -1,0 +1,81 @@
+- id: p01
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 1
+  enunciado: Un compose.yaml empieza con version "3.8". ¿Qué hacés?
+  opciones:
+    - { texto: "Lo borro: es obsoleto y docker compose lo ignora (y avisa)", correcta: true, explicacion: "El formato actual es la Compose Specification, sin versión." }
+    - { texto: "Lo cambio a la última versión", explicacion: "Ya no hay versiones del formato." }
+    - { texto: "Lo dejo: sin eso no arranca", explicacion: "Arranca igual." }
+    - { texto: "Instalo docker-compose 1.x para que lo entienda", explicacion: "Es el programa viejo, sin mantenimiento." }
+- id: p02
+  tipo: opcion_multiple
+  diagnostico: true
+  dificultad: 2
+  enunciado: web tiene depends_on [db] y a veces arranca, a veces falla con "connection refused". ¿Qué falta?
+  opciones:
+    - { texto: "Un healthcheck en db y condition: service_healthy en web: depends_on solo ordena el arranque", correcta: true, explicacion: "Así Compose espera a que la base esté lista." }
+    - { texto: "Publicar el puerto de db", explicacion: "web llega a db por la red del proyecto." }
+    - { texto: "Poner db antes que web en el archivo", explicacion: "El orden en el archivo no importa." }
+    - { texto: "Usar links", explicacion: "Es una opción vieja que no resuelve esto." }
+- id: p03
+  tipo: interpretar_salida
+  dificultad: 2
+  enunciado: ¿Qué pasa?
+  salida: |
+    $ docker compose up -d
+    WARN[0000] The "DB_PASSWORD" variable is not set. Defaulting to a blank string.
+    [+] Running 3/3
+     ✔ Network tienda_default  Created
+     ✔ Container tienda-db-1   Started
+     ✔ Container tienda-web-1  Started
+  opciones:
+    - { texto: "compose.yaml usa ${DB_PASSWORD} y no está ni en .env ni en el shell: quedó vacía", correcta: true, explicacion: "docker compose config muestra qué valor tomó." }
+    - { texto: "Todo anduvo bien: es solo un aviso sin importancia", explicacion: "La contraseña quedó vacía." }
+    - { texto: "Falta instalar el plugin de Compose", explicacion: "Compose está andando." }
+    - { texto: "La base no tiene contraseña por diseño", explicacion: "Es un error de configuración." }
+- id: p04
+  tipo: opcion_multiple
+  dificultad: 1
+  enunciado: ¿Qué diferencia hay entre docker compose down y docker compose down -v?
+  opciones:
+    - { texto: "down borra contenedores y redes; con -v también los volúmenes, y con ellos los datos", correcta: true, explicacion: "Para conservar los datos, sin -v." }
+    - { texto: "Ninguna", explicacion: "-v borra los volúmenes." }
+    - { texto: "-v muestra más detalle", explicacion: "No es verbose." }
+    - { texto: "down -v también borra las imágenes", explicacion: "Eso es --rmi." }
+- id: p05
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: Cambiaste la variable de entorno de web en compose.yaml. ¿Cómo se aplica?
+  opciones:
+    - { texto: "docker compose up -d: recrea solo web, porque es lo que cambió", correcta: true, explicacion: "Compose compara y recrea lo necesario." }
+    - { texto: "docker compose restart web", explicacion: "Reinicia el mismo contenedor, con la configuración vieja." }
+    - { texto: "docker compose down -v y up -d", explicacion: "Funciona, pero borra los datos." }
+    - { texto: "docker exec web export VAR=valor", explicacion: "No cambia la configuración del contenedor." }
+- id: p06
+  tipo: opcion_multiple
+  dificultad: 2
+  enunciado: En un proyecto llamado tienda, ¿cómo llega web a la base del servicio db?
+  opciones:
+    - { texto: "Por el nombre db, en la red tienda_default que crea Compose", correcta: true, explicacion: "Cada servicio se resuelve por su nombre." }
+    - { texto: "Por localhost", explicacion: "localhost es el propio contenedor web." }
+    - { texto: "Por la IP del equipo y el puerto publicado de db", explicacion: "No hace falta publicar la base." }
+    - { texto: "Por tienda-db-1.local", explicacion: "El nombre del servicio alcanza." }
+- id: p07
+  tipo: respuesta_multiple
+  dificultad: 2
+  enunciado: ¿Qué es cierto sobre el archivo .env de un proyecto de Compose? Marcá todas las que correspondan.
+  opciones:
+    - { texto: "Compose lo lee para reemplazar ${VARIABLE} en compose.yaml", correcta: true, explicacion: "De la carpeta del proyecto." }
+    - { texto: "Las variables del shell le ganan", correcta: true, explicacion: "VAR=x docker compose up la pisa." }
+    - { texto: "No tiene que ir a Git", correcta: true, explicacion: "Tiene contraseñas: .gitignore." }
+    - { texto: "Se copia solo adentro de las imágenes", explicacion: "Solo si un COPY lo incluye (por eso también va en .dockerignore)." }
+- id: p08
+  tipo: completar_comando
+  dificultad: 2
+  enunciado: Completá el comando que levanta también los servicios del perfil debug.
+  prompt: "ana@srv01:~/tienda$"
+  aceptadas:
+    - "docker compose --profile debug up -d"
+    - "COMPOSE_PROFILES=debug docker compose up -d"
+  explicacion: --profile va antes del subcomando (up), porque es una opción de compose.

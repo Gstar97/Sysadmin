@@ -1,0 +1,157 @@
+tipo: terminal
+shell: bash
+titulo: La aplicación arranca antes que la base
+descripcion: >-
+  En ~/tienda ya hay un compose.yaml con la aplicación (web, en el 8000) y su base (db), y un
+  servicio herramientas para depurar. Las variables están en .env. Docker y Compose están
+  instalados.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  directorio: /home/ana/tienda
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /home/ana/tienda/app.py: { dueno: ana, contenido: "from flask import Flask\n\napp = Flask(__name__)\n\n@app.get('/')\ndef inicio():\n    return {'tienda': 'ok'}\n" }
+    /home/ana/tienda/requirements.txt: { dueno: ana, contenido: "flask==3.1.2\ngunicorn==23.0.0\npsycopg[binary]==3.2.12\n" }
+    /home/ana/tienda/.env: { dueno: ana, contenido: "POSTGRES_PASSWORD=secreto\nPOSTGRES_DB=tienda\n" }
+    /home/ana/tienda/.dockerignore: { dueno: ana, contenido: ".env\n.git\nproxy/\ncompose.yaml\n" }
+    /home/ana/tienda/proxy/default.conf: { dueno: ana, contenido: "server {\n    listen 80;\n    location / {\n        proxy_pass http://web:8000;\n    }\n}\n" }
+    /home/ana/tienda/compose.yaml:
+      dueno: ana
+      contenido: |
+        services:
+          web:
+            build: .
+            ports:
+              - "8000:8000"
+            environment:
+              DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/tienda
+            depends_on:
+              - db
+          db:
+            image: postgres:18
+            env_file: .env
+            volumes:
+              - pgdata:/var/lib/postgresql
+          herramientas:
+            image: alpine:3.24
+            command: sleep infinity
+            profiles: ["debug"]
+        volumes:
+          pgdata:
+    /home/ana/tienda/Dockerfile:
+      dueno: ana
+      contenido: |
+        FROM python:3.14-slim
+        RUN useradd --create-home --uid 10001 app
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        USER app
+        CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+  docker:
+    grupo: [ana]
+    imagenes: [python:3.14-slim, postgres:18, alpine:3.24]
+    apps:
+      /home/ana/tienda: { puerto: 8000, cuerpo: "{\"tienda\":\"ok\"}\n", base_de_datos: DATABASE_URL }
+pasos:
+  - consigna: >-
+      Levantá el proyecto en segundo plano y fijate si web quedó corriendo. Si no, averiguá por qué.
+    verificar:
+      - { docker_contenedor: tienda-web-1, estado: exited }
+      - { salida_contiene: "starting up" }
+    pistas:
+      - "docker compose up -d y después docker compose ps -a"
+      - "docker compose logs web"
+    solucion:
+      - docker compose up -d
+      - docker compose ps -a
+      - docker compose logs web
+    explicacion: >-
+      depends_on con una lista solo ordena: arrancó db y enseguida web. Pero PostgreSQL tarda unos
+      segundos en crear la base la primera vez, y web intentó conectarse antes ("the database system
+      is starting up"). Sin política de reinicio, quedó parada. Con restart: on-failure se
+      recuperaría sola en un rato, pero lo prolijo es esperar a que la base esté lista.
+  - consigna: >-
+      Agregale a db un healthcheck con pg_isready -U postgres (cada 5 segundos) y hacé que web espere
+      a que db esté sana. Volvé a levantar el proyecto.
+    verificar:
+      - { docker_contenedor: tienda-db-1, salud: healthy }
+      - { docker_contenedor: tienda-web-1, estado: running }
+      - { salida_contiene: "\"tienda\":\"ok\"" }
+    pistas:
+      - "En db: healthcheck con test: [\"CMD-SHELL\", \"pg_isready -U postgres\"] e interval: 5s."
+      - "En web, depends_on pasa de lista a mapa: db: con condition: service_healthy."
+      - "docker compose up -d y curl -s localhost:8000"
+    solucion:
+      - |
+        cat > compose.yaml <<'EOF'
+        services:
+          web:
+            build: .
+            ports:
+              - "8000:8000"
+            environment:
+              DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/tienda
+            depends_on:
+              db:
+                condition: service_healthy
+          db:
+            image: postgres:18
+            env_file: .env
+            volumes:
+              - pgdata:/var/lib/postgresql
+            healthcheck:
+              test: ["CMD-SHELL", "pg_isready -U postgres"]
+              interval: 5s
+              retries: 5
+          herramientas:
+            image: alpine:3.24
+            command: sleep infinity
+            profiles: ["debug"]
+        volumes:
+          pgdata:
+        EOF
+      - docker compose up -d
+      - curl -s localhost:8000
+    explicacion: >-
+      Ahora Compose muestra db como Healthy antes de arrancar web. El healthcheck además queda a la
+      vista en docker compose ps ("healthy"), y si la base deja de responder pasa a "unhealthy": un
+      dato que sirve para el monitoreo.
+  - consigna: >-
+      El servicio herramientas no arrancó. Levantalo con su perfil y, desde él, comprobá que llega a
+      la base por nombre.
+    verificar:
+      - { docker_contenedor: tienda-herramientas-1, estado: running }
+      - { salida_contiene: "db" }
+    pistas:
+      - "docker compose --profile debug up -d"
+      - "docker compose exec herramientas getent hosts db"
+    solucion:
+      - docker compose --profile debug up -d
+      - docker compose exec herramientas getent hosts db
+    explicacion: >-
+      Los servicios con profiles solo se levantan si se pide ese perfil (--profile debug, o la
+      variable COMPOSE_PROFILES). Sirven para lo que no tiene que estar siempre: herramientas de
+      depuración, un administrador de base de datos, tareas de mantenimiento.
+  - consigna: >-
+      Mirá cómo queda el archivo con las variables reemplazadas, para confirmar que la URL de la base
+      tomó la contraseña del .env.
+    verificar:
+      - { comando_usado: "docker compose config" }
+      - { salida_contiene: "postgresql://postgres:secreto@db:5432/tienda" }
+    pistas:
+      - "docker compose config"
+    solucion:
+      - docker compose config
+    explicacion: >-
+      docker compose config muestra el proyecto ya resuelto: variables reemplazadas, rutas completas
+      y valores por defecto. Es lo primero que se mira cuando un servicio no toma un valor. Ojo: la
+      salida incluye las contraseñas; no se pega en un ticket ni en un chat.

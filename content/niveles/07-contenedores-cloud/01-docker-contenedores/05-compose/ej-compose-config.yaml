@@ -1,0 +1,69 @@
+tipo: configuracion
+titulo: Arreglar el compose.yaml
+consigna: >-
+  Este compose.yaml levanta la tienda (un proxy nginx, la aplicación y PostgreSQL), pero docker
+  compose no lo acepta y además la aplicación arranca antes de que la base esté lista. Corregilo:
+  sin el campo version, el puerto del proxy bien escrito (80 del equipo al 80 del contenedor), el
+  volumen pgdata declarado, un healthcheck en db que use pg_isready -U postgres, y web esperando a
+  que db esté sana (condition service_healthy). El editor valida como docker compose config.
+lenguaje: compose
+nombre_archivo: compose.yaml
+archivo_inicial: |
+  version: "3.8"
+  services:
+    proxy:
+      image: nginx:1.31
+      port:
+        - "80:80"
+      volumes:
+        - ./proxy/default.conf:/etc/nginx/conf.d/default.conf:ro
+      depends_on:
+        - web
+    web:
+      build: .
+      environment:
+        DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/tienda
+      depends_on:
+        - db
+      restart: unless-stopped
+    db:
+      image: postgres:18
+      env_file: .env
+      volumes:
+        - pgdata:/var/lib/postgresql
+reglas:
+  - { tipo: sin_errores, mensaje: "docker compose config no da errores" }
+  - { tipo: no_contiene, regex: "^version:", mensaje: "No tiene el campo version (obsoleto)" }
+  - { tipo: yaml_ruta, ruta: "services.proxy.ports", contiene: "80:80", mensaje: "El proxy publica el 80 (ports, no port)" }
+  - { tipo: yaml_ruta, ruta: "volumes.pgdata", mensaje: "El volumen pgdata está declarado en volumes" }
+  - { tipo: yaml_ruta, ruta: "services.db.healthcheck.test", regex: "pg_isready", mensaje: "db tiene un healthcheck con pg_isready" }
+  - { tipo: yaml_ruta, ruta: "services.web.depends_on.db.condition", igual: "service_healthy", mensaje: "web espera a que db esté sana" }
+solucion: |
+  services:
+    proxy:
+      image: nginx:1.31
+      ports:
+        - "80:80"
+      volumes:
+        - ./proxy/default.conf:/etc/nginx/conf.d/default.conf:ro
+      depends_on:
+        - web
+    web:
+      build: .
+      environment:
+        DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/tienda
+      depends_on:
+        db:
+          condition: service_healthy
+      restart: unless-stopped
+    db:
+      image: postgres:18
+      env_file: .env
+      volumes:
+        - pgdata:/var/lib/postgresql
+      healthcheck:
+        test: ["CMD-SHELL", "pg_isready -U postgres"]
+        interval: 5s
+        retries: 5
+  volumes:
+    pgdata:

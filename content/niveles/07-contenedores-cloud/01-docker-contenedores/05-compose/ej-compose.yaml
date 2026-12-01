@@ -1,0 +1,145 @@
+tipo: terminal
+shell: bash
+titulo: La tienda entera con un comando
+descripcion: >-
+  En ~/tienda está la aplicación (app.py, requirements.txt, Dockerfile), la configuración del proxy
+  en proxy/default.conf (pasa todo a web:8000) y un .env con POSTGRES_PASSWORD y POSTGRES_DB.
+  Docker y el plugin de Compose están instalados.
+estado_inicial:
+  distro: rocky
+  hostname: srv01
+  usuario: ana
+  directorio: /home/ana/tienda
+  usuarios: [{ nombre: ana, sudo: true }]
+  red:
+    interfaces:
+      - { nombre: enp1s0, ip: 192.168.10.20/24, estado: UP }
+    puerta_enlace: 192.168.10.1
+  archivos:
+    /etc/sudoers.d/ana: { contenido: "ana ALL=(ALL) NOPASSWD: ALL\n" }
+    /home/ana/tienda/app.py: { dueno: ana, contenido: "from flask import Flask\n\napp = Flask(__name__)\n\n@app.get('/')\ndef inicio():\n    return {'tienda': 'ok'}\n" }
+    /home/ana/tienda/requirements.txt: { dueno: ana, contenido: "flask==3.1.2\ngunicorn==23.0.0\npsycopg[binary]==3.2.12\n" }
+    /home/ana/tienda/.env: { dueno: ana, contenido: "POSTGRES_PASSWORD=secreto\nPOSTGRES_DB=tienda\n" }
+    /home/ana/tienda/.dockerignore: { dueno: ana, contenido: ".env\n.git\nproxy/\ncompose.yaml\n" }
+    /home/ana/tienda/proxy/default.conf: { dueno: ana, contenido: "server {\n    listen 80;\n    location / {\n        proxy_pass http://web:8000;\n    }\n}\n" }
+    /home/ana/tienda/Dockerfile:
+      dueno: ana
+      contenido: |
+        FROM python:3.14-slim
+        RUN useradd --create-home --uid 10001 app
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        USER app
+        CMD ["gunicorn", "--bind", "0.0.0.0:8000", "app:app"]
+  docker:
+    grupo: [ana]
+    imagenes: [python:3.14-slim, postgres:18, nginx:1.31]
+    apps:
+      /home/ana/tienda: { puerto: 8000, cuerpo: "{\"tienda\":\"ok\"}\n", base_de_datos: DATABASE_URL }
+pasos:
+  - consigna: >-
+      Escribí ~/tienda/compose.yaml con tres servicios: proxy (nginx:1.31, puerto 80, con
+      proxy/default.conf montado de solo lectura en /etc/nginx/conf.d/default.conf), web (build .,
+      DATABASE_URL apuntando a la base tienda en db con la contraseña de .env, esperando a que db
+      esté sana) y db (postgres:18, env_file .env, volumen pgdata en /var/lib/postgresql y un
+      healthcheck con pg_isready). Levantalo en segundo plano y probá con curl.
+    verificar:
+      - { docker_contenedor: tienda-db-1, estado: running, salud: healthy, monta_volumen: "tienda_pgdata:/var/lib/postgresql" }
+      - { docker_contenedor: tienda-web-1, estado: running }
+      - { docker_contenedor: tienda-proxy-1, estado: running, puerto: "80:80" }
+      - { salida_contiene: "\"tienda\":\"ok\"" }
+    pistas:
+      - "Partí del archivo corregido del editor de arriba: es exactamente este."
+      - "cat > compose.yaml <<'EOF' ... EOF, después docker compose up -d y curl -s localhost"
+      - "Si algo no anda: docker compose ps -a y docker compose logs web"
+    solucion:
+      - |
+        cat > compose.yaml <<'EOF'
+        services:
+          proxy:
+            image: nginx:1.31
+            ports:
+              - "80:80"
+            volumes:
+              - ./proxy/default.conf:/etc/nginx/conf.d/default.conf:ro
+            depends_on:
+              - web
+          web:
+            build: .
+            environment:
+              DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/tienda
+            depends_on:
+              db:
+                condition: service_healthy
+            restart: unless-stopped
+          db:
+            image: postgres:18
+            env_file: .env
+            volumes:
+              - pgdata:/var/lib/postgresql
+            healthcheck:
+              test: ["CMD-SHELL", "pg_isready -U postgres"]
+              interval: 5s
+              retries: 5
+        volumes:
+          pgdata:
+        EOF
+      - docker compose up -d
+      - curl -s localhost
+    explicacion: >-
+      Compose construyó la imagen de web, creó la red tienda_default y el volumen tienda_pgdata,
+      arrancó db, esperó a que su healthcheck diera bien (Healthy) y recién ahí arrancó web y el
+      proxy. curl le pega al proxy, que le pasa el pedido a web por la red del proyecto. La contraseña
+      salió del .env: no está escrita en compose.yaml.
+  - consigna: >-
+      Mirá el estado del proyecto, los registros de web y conectate a la base con psql a través de
+      Compose para ver en qué base estás.
+    verificar:
+      - { comando_usado: "docker compose ps" }
+      - { comando_usado: "docker compose logs" }
+      - { salida_contiene: "tienda" }
+    pistas:
+      - "docker compose ps y docker compose logs web"
+      - "docker compose exec db psql -U postgres -d tienda -c 'SELECT current_database()'"
+    solucion:
+      - docker compose ps
+      - docker compose logs web
+      - docker compose exec db psql -U postgres -d tienda -c 'SELECT current_database()'
+    explicacion: >-
+      Con Compose se trabaja con el nombre del servicio (web, db), no con el del contenedor. Los
+      registros salen con el prefijo de cada servicio (web-1 |), y docker compose logs sin nombre
+      junta los de todos, que es muy útil para seguir un pedido de punta a punta.
+  - consigna: >-
+      Cambiá la aplicación (agregale a app.py un comentario # v2) y actualizala con Compose
+      reconstruyendo la imagen. Fijate qué contenedores se recrean.
+    verificar:
+      - { archivo: /home/ana/tienda/app.py, contenido_incluye: "# v2" }
+      - { salida_contiene: "Recreated" }
+    pistas:
+      - "echo '# v2' >> app.py"
+      - "docker compose up -d --build"
+    solucion:
+      - echo '# v2' >> app.py
+      - docker compose up -d --build
+    explicacion: >-
+      Solo se recreó web, porque es lo único que cambió (su imagen). db y el proxy siguieron como
+      estaban (Running). Esa es la forma normal de actualizar: up -d otra vez, y Compose compara lo
+      que hay con lo que dice el archivo.
+  - consigna: >-
+      Bajá todo con docker compose down y comprobá que el volumen de la base sigue ahí. (down -v lo
+      borraría: no lo uses).
+    verificar:
+      - { docker_contenedor: tienda-db-1, existe: false }
+      - { docker_red: tienda_default, existe: false }
+      - { docker_volumen: tienda_pgdata }
+    pistas:
+      - "docker compose down y después docker volume ls"
+    solucion:
+      - docker compose down
+      - docker volume ls
+    explicacion: >-
+      down borra los contenedores y la red, pero deja los volúmenes: el próximo up encuentra la base
+      con sus datos. down -v también borra los volúmenes, y con ellos la base: es para cuando de
+      verdad se quiere empezar de cero.

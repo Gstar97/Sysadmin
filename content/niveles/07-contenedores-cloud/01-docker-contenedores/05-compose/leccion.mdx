@@ -1,0 +1,132 @@
+---
+id: n7-m1-l5
+titulo: Docker Compose
+minutos: 180
+objetivos:
+  - Definir una aplicación de varios contenedores en compose.yaml (servicios, redes, volúmenes, variables) y manejarla con docker compose.
+  - Usar depends_on con healthchecks, perfiles y variables desde .env.
+  - Saber que el campo version es obsoleto, que el comando actual es docker compose y cómo actualizar sin perder datos.
+glosario: [docker-compose, healthcheck, perfil-compose]
+verificado: 2026-12
+---
+
+import proyecto from './proyecto.svg?raw'
+import proyectoDatos from './proyecto.yaml'
+import ejConfig from './ej-compose-config.yaml'
+import ejCompose from './ej-compose.yaml'
+import ejArranque from './ej-arranque.yaml'
+
+En la lección anterior, la tienda necesitó una red, un volumen y tres docker run largos, cada uno con sus variables, en el orden justo. Nadie quiere tipear eso cada vez, ni acordarse de qué opciones llevaba cada contenedor. **Docker Compose** lo escribe en un archivo: `compose.yaml` describe la aplicación entera, va a Git con el código, y `docker compose up -d` la arma igual en cualquier equipo.
+
+<AntesDeEmpezar>
+- YAML (lección 6.2.4).
+- Volúmenes y redes (lección 7.1.4).
+- Imágenes y Dockerfile (lección 7.1.3).
+</AntesDeEmpezar>
+
+## Un archivo para toda la aplicación
+
+<DiagramaInteractivo datos={proyectoDatos} svg={proyecto} alt="A la izquierda, un compose.yaml con tres servicios: proxy (nginx:1.31, publica el 80, depende de web), web (se construye con el Dockerfile, tiene DATABASE_URL apuntando a db y espera a que db esté sana) y db (postgres:18, variables desde .env, volumen pgdata y healthcheck con pg_isready), más la sección volumes. A la derecha, lo que arma docker compose up en el proyecto tienda: los contenedores tienda-proxy-1, tienda-web-1 y tienda-db-1 (healthy), el volumen tienda_pgdata y la red tienda_default con DNS por nombre; el orden es db (espera healthy), web y proxy. Abajo, los comandos y que el campo version es obsoleto." />
+
+Las claves de un servicio son las opciones de docker run escritas en YAML:
+
+| docker run | compose.yaml |
+| --- | --- |
+| `nginx:1.31` | `image: nginx:1.31` |
+| (construir antes) | `build: .` (o `build: {context: ., dockerfile: Dockerfile.prod}`) |
+| `-p 8080:80` | `ports: ["8080:80"]` |
+| `-e CLAVE=valor` | `environment: {CLAVE: valor}` o `env_file: .env` |
+| `-v pgdata:/ruta` | `volumes: ["pgdata:/ruta"]` (y `pgdata:` en la sección `volumes` de arriba) |
+| `--restart unless-stopped` | `restart: unless-stopped` |
+| `--memory 512m` | `deploy: {resources: {limits: {memory: 512M}}}` o `mem_limit: 512m` |
+
+Dos cosas que cambiaron con los años y siguen apareciendo en tutoriales viejos: el comando ya no es `docker-compose` (con guion, el programa en Python que se dejó de mantener) sino **`docker compose`** (un plugin de Docker), y el campo **`version:`** del principio del archivo es **obsoleto**: Compose lo ignora y avisa. El archivo se llama `compose.yaml` (también acepta `docker-compose.yml`).
+
+<EditorConfig ejercicio={ejConfig} />
+
+## Variables y .env
+
+Compose lee el archivo **.env** de la carpeta del proyecto y reemplaza las variables en compose.yaml:
+
+```yaml
+image: postgres:${PG_VERSION:-18}          # 18 si no está definida
+environment:
+  POSTGRES_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en .env}   # falla si no está
+```
+
+Las variables del shell le ganan a las del .env, así que `PG_VERSION=17 docker compose up -d` cambia la versión sin tocar archivos. Con `env_file: .env` se le pasa al contenedor el archivo entero. El .env va en `.gitignore` (y en `.dockerignore`): es donde están las contraseñas. Lo que sí se sube es un `.env.ejemplo` con los nombres y sin los valores.
+
+## Orden, salud y perfiles
+
+`depends_on` con una lista solo dice **en qué orden** arrancar. No espera a que el servicio esté **listo**: PostgreSQL tarda unos segundos en aceptar conexiones, y una aplicación que arranca antes falla. Para eso está el **healthcheck**, un comando que dice si el servicio está bien, y la condición `service_healthy`:
+
+```yaml
+services:
+  web:
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:18
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 5
+```
+
+El estado del healthcheck se ve en `docker compose ps` (healthy, unhealthy) y sirve también para el monitoreo. Ojo con el comando: tiene que existir en la imagen. Las imágenes slim muchas veces no tienen curl; para una aplicación de Python, `python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/salud')"` hace lo mismo.
+
+Los **perfiles** marcan servicios que no se levantan siempre: `profiles: ["debug"]` en un servicio hace que solo arranque con `docker compose --profile debug up -d`. Sirven para herramientas de depuración o tareas de mantenimiento.
+
+<Terminal ejercicio={ejCompose} />
+
+## Actualizar sin perder datos
+
+Actualizar con Compose es cambiar el archivo (o la imagen) y volver a correr `docker compose up -d`: compara lo que hay con lo que pide el archivo y **recrea solo lo que cambió**. Los volúmenes con nombre se conservan. Para una imagen nueva de un servicio con `image:`, primero `docker compose pull`; para uno con `build:`, `docker compose up -d --build`.
+
+| Comando | Qué hace |
+| --- | --- |
+| `docker compose up -d` | Crea lo que falta y recrea lo que cambió |
+| `docker compose ps` / `ps -a` | Los contenedores del proyecto |
+| `docker compose logs -f web` | Los registros de un servicio (o de todos) |
+| `docker compose exec db psql -U postgres` | Un comando en un servicio que corre |
+| `docker compose run --rm web python manage.py migrate` | Un contenedor de una vez con la configuración del servicio |
+| `docker compose config` | El archivo con las variables ya reemplazadas |
+| `docker compose down` | Borra contenedores y redes (no los volúmenes) |
+| `docker compose down -v` | También los volúmenes: borra los datos |
+
+<Terminal ejercicio={ejArranque} />
+
+<EnSimple>
+compose.yaml describe la aplicación entera (qué contenedores, con qué imagen, puertos, variables, volúmenes y en qué orden) y docker compose up -d la arma, creando una red donde cada servicio encuentra a los otros por su nombre. Las contraseñas van en un .env que no se sube a Git. depends_on solo ordena: para esperar a que la base esté lista hace falta un healthcheck y condition: service_healthy. Para actualizar, se cambia el archivo y se vuelve a hacer up; down sin -v no toca los datos.
+</EnSimple>
+
+<ErroresComunes>
+  <ErrorComun titulo="Copiar un compose.yaml viejo">
+    Con version: "3.8" arriba y docker-compose con guion. Funciona (con avisos) hasta que no. El campo version se borra y el comando es docker compose.
+  </ErrorComun>
+  <ErrorComun titulo="depends_on sin healthcheck">
+    La aplicación arranca antes de que la base acepte conexiones y falla, a veces sí y a veces no. healthcheck en la base y condition: service_healthy.
+  </ErrorComun>
+  <ErrorComun titulo="docker compose down -v">
+    El -v borra los volúmenes con los datos. Para bajar y volver a subir, down a secas (o directamente up -d, que recrea lo necesario).
+  </ErrorComun>
+  <ErrorComun titulo="El .env en Git">
+    Las contraseñas quedan en la historia del repositorio para siempre. .gitignore, y un .env.ejemplo sin valores.
+  </ErrorComun>
+  <ErrorComun titulo="Una variable que no se reemplaza">
+    Si falta en .env, Compose avisa ("variable is not set") y pone un texto vacío. docker compose config muestra qué valor quedó; `${VAR:?mensaje}` hace que falle en lugar de seguir.
+  </ErrorComun>
+  <ErrorComun titulo="Un healthcheck que usa curl en una imagen sin curl">
+    Queda unhealthy para siempre aunque la aplicación ande. Probar el comando con docker compose exec antes.
+  </ErrorComun>
+</ErroresComunes>
+
+<Resumen>
+- compose.yaml: services (image o build, ports, environment, env_file, volumes, depends_on, restart, healthcheck, profiles), volumes y networks. Sin version.
+- docker compose (plugin), no docker-compose. Nombres: proyecto-servicio-1, proyecto_default, proyecto_volumen.
+- Variables en .env: `${VAR}`, `${VAR:-defecto}`, `${VAR:?error}`; las del shell ganan. .env fuera de Git.
+- depends_on ordena; condition: service_healthy espera al healthcheck.
+- Perfiles: servicios que solo arrancan con --profile.
+- Actualizar: up -d (recrea lo que cambió; --build si se construye). down conserva volúmenes; down -v los borra.
+</Resumen>
