@@ -59,6 +59,8 @@ import './rsyslog'
 import { verifyDocker } from './docker'
 import './dockerbuild'
 import './dockercompose'
+import './trivy'
+import { verifyPodman } from './podman'
 
 export { Shell, COMMANDS } from './shell'
 export { System } from './system'
@@ -69,6 +71,7 @@ const BINARY_SIZES: Record<string, number> = { bash: 1389064, ls: 140920, cat: 3
 function installBinaries(sys: System) {
   const add = (path: string, name: string) => {
     if (sys.vfs.exists(path)) return
+    sys.vfs.mkdirp(path.slice(0, path.lastIndexOf('/')), ROOT_CRED)
     sys.vfs.writeFile(path, '\x7fELF\x02\x01\x01', ROOT_CRED)
     const node = sys.vfs.stat(path, ROOT_CRED)
     // Programas con SUID root, como en una instalación real.
@@ -226,7 +229,7 @@ function verifyOn(sys: System, sh: Shell, check: Exclude<BashCheck, { en: string
   if (gitResult) return gitResult
   const obsResult = verifyObservability(sys, check)
   if (obsResult) return obsResult
-  const dockerResult = verifyDocker(sys, check)
+  const dockerResult = verifyDocker(sys, check) ?? verifyPodman(sys, check)
   if (dockerResult) return dockerResult
   const backupResult = verifyBackup(sys, check)
   if (backupResult) return backupResult

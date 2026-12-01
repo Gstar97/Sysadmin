@@ -935,6 +935,10 @@ const singleCheckSchema = z.union([
     /** Al menos estos reinicios (RestartCount). */
     reinicios_min: z.number().int().optional(),
   }),
+  /** Un contenedor de Podman de un usuario (sin root). */
+  z.strictObject({ podman_contenedor: z.string(), de: z.string(), existe: z.boolean().default(true), estado: z.enum(['running', 'exited', 'created']).optional(), puerto: z.string().optional() }),
+  /** Un servicio de Quadlet (systemctl --user) de un usuario y si sigue sin sesión (linger). */
+  z.strictObject({ quadlet_servicio: z.string(), de: z.string(), activo: z.boolean().optional(), linger: z.boolean().optional() }),
   /** Una imagen de Docker en este equipo (por referencia: nginx:1.31, tienda:1.0). */
   z.strictObject({ docker_imagen: z.string(), existe: z.boolean().default(true), corre_como: z.string().optional(), puerto: z.string().optional(), capas_max: z.number().int().optional(), tamano_max_mb: z.number().optional(), base: z.string().optional() }),
   /** Un volumen de Docker de este equipo. */

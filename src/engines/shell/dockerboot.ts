@@ -11,7 +11,7 @@ import { DEBIAN_EXTRA } from '../containers/pkgs'
 import { aptListsPresent } from './apk'
 import { installedPyModules, PYPI } from './pytools'
 import { bashStateSchema } from './schema'
-import { normalizePath, ROOT_CRED, VFS } from './vfs'
+import { normalizePath, ROOT_CRED, VFS, type Cred } from './vfs'
 import { web } from './http'
 import { reach } from './http'
 import { attachServer, dbServer, newDb, type DbServer } from './db/engine'
@@ -349,19 +349,21 @@ export function makeContainerSys(b: BootInput): System {
 }
 
 /** Monta los volúmenes y las carpetas del host adentro del contenedor. */
-export function applyMounts(sys: System, host: System, mounts: Mount[]) {
+export function applyMounts(sys: System, host: System, mounts: Mount[], root = '/var/lib/docker', rootless?: { uid: number; gid: number }) {
+  // Sin root (Podman): el root del contenedor es el usuario en el equipo; los demás, sus subuid.
+  const map = rootless ? (c: Cred): Cred => (c.uid === 0 ? { uid: rootless.uid, gid: rootless.gid, groups: [rootless.gid] } : { uid: 524287 + c.uid, gid: 524287 + c.gid, groups: [524287 + c.gid] }) : (c: Cred) => c
   for (const m of mounts) {
     if (m.type === 'tmpfs') {
       sys.vfs.mkdirp(m.target, ROOT_CRED)
       continue
     }
-    const src = m.type === 'volume' ? `/var/lib/docker/volumes/${m.source}/_data` : m.source
+    const src = m.type === 'volume' ? `${root}/volumes/${m.source}/_data` : m.source
     if (!host.vfs.exists(src)) host.vfs.mkdirp(src, ROOT_CRED)
     const isFile = host.vfs.stat(src, ROOT_CRED).type === 'file'
     if (isFile) {
       // Un archivo montado: se ve el del host (y se escribe allá).
       sys.vfs.mkdirp(m.target.slice(0, m.target.lastIndexOf('/')) || '/', ROOT_CRED)
-      sys.vfs.addRemote({ target: m.target, vfs: host.vfs, path: src, cred: (c) => c, readonly: m.ro })
+      sys.vfs.addRemote({ target: m.target, vfs: host.vfs, path: src, cred: map, readonly: m.ro })
       continue
     }
     // Un volumen nuevo y vacío se llena con lo que la imagen tenía en esa carpeta (como Docker).
@@ -373,7 +375,7 @@ export function applyMounts(sys: System, host: System, mounts: Mount[]) {
       }
     }
     sys.vfs.mkdirp(m.target, ROOT_CRED)
-    sys.vfs.addRemote({ target: m.target, vfs: host.vfs, path: src, cred: (c) => c, readonly: m.ro })
+    sys.vfs.addRemote({ target: m.target, vfs: host.vfs, path: src, cred: map, readonly: m.ro })
   }
 }
 

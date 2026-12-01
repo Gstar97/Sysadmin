@@ -29,6 +29,7 @@ import {
   ago,
   short,
   vnow,
+  volDir,
   type Container,
   type DockerState,
 } from './docker'
@@ -373,7 +374,7 @@ async function up(ctx: CommandContext, st: DockerState, p: Project, args: string
       return 1
     }
     st.volumes.set(v.real, { name: v.real, created: new Date(vnow()).toISOString(), labels: { 'com.docker.compose.project': p.name, 'com.docker.compose.volume': v.real.replace(`${p.name}_`, '') }, anonymous: false })
-    host.vfs.mkdirp(`/var/lib/docker/volumes/${v.real}/_data`, ROOT_CRED)
+    host.vfs.mkdirp(volDir(st, v.real), ROOT_CRED)
     lines.push({ kind: 'Volume', name: v.real, status: 'Created', time: 0.0 })
   }
 
@@ -702,7 +703,7 @@ async function compose(ctx: CommandContext, st: DockerState, args: string[]): Pr
           if (v.external || !st.volumes.has(v.real)) continue
           st.volumes.delete(v.real)
           try {
-            host.vfs.removeTree(`/var/lib/docker/volumes/${v.real}`, ROOT_CRED)
+            host.vfs.removeTree(`${st.root}/volumes/${v.real}`, ROOT_CRED)
           } catch {
             // ya no estaba
           }

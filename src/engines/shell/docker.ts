@@ -187,6 +187,8 @@ export interface Container {
   health?: { status: 'starting' | 'healthy' | 'unhealthy'; failing: number; log: { start: number; code: number; out: string }[]; next?: number }
   hostPids: number[]
   lastTry?: number
+  /** El almacén al que pertenece (Docker o el Podman de un usuario). */
+  owner: DockerState
   /** Por qué no pudo arrancar (queda en estado created). */
   startError?: { code: number; msg: string; oci: boolean }
   /** Si lo creó docker compose: proyecto y servicio. */
@@ -203,6 +205,17 @@ export interface DockerState {
   apps: Record<string, AppSpec>
   /** Los contenedores que el ejercicio deja corriendo terminan de arrancar acá. */
   ready?: Promise<void>
+  /** Registros que se aceptan por HTTP (insecure-registries de daemon.json). */
+  insecure?: string[]
+  /** Dónde guarda los volúmenes: /var/lib/docker o, con Podman sin root, ~/.local/share/containers/storage. */
+  root: string
+  /** Podman sin root: de qué usuario es. */
+  podman?: { user: string; uid: number; gid: number; home: string }
+}
+
+/** La carpeta de un volumen en el equipo. */
+export function volDir(st: DockerState, name: string): string {
+  return `${st.root}/volumes/${name}/_data`
 }
 
 const STATE = new WeakMap<System, DockerState>()
@@ -219,7 +232,7 @@ export function setDockerHost(sys: System) {
 export function dockerState(sys: System): DockerState {
   let st = STATE.get(sys)
   if (!st) {
-    st = { images: [], containers: [], volumes: new Map(), networks: new Map(), seq: 0, apps: {} }
+    st = { images: [], containers: [], volumes: new Map(), networks: new Map(), seq: 0, apps: {}, root: '/var/lib/docker' }
     const now = new Date(vnow() - 3600_000).toISOString()
     st.networks.set('bridge', { name: 'bridge', id: hex64(`${sys.hostname}:bridge`), driver: 'bridge', subnet: '172.17.0.0/16', gateway: '172.17.0.1', prefix: 16, created: now, labels: {}, internal: false, builtin: true, iface: 'docker0', next: 2 })
     st.networks.set('host', { name: 'host', id: hex64(`${sys.hostname}:host`), driver: 'host', subnet: '', gateway: '', prefix: 0, created: now, labels: {}, internal: false, builtin: true, iface: '', next: 0 })
@@ -299,6 +312,8 @@ function addImage(st: DockerState, img: LocalImage) {
 export function daemon(ctx: CommandContext): DockerState | undefined {
   const sys = ctx.sys
   CURRENT = sys
+  // Podman no tiene servicio: cada usuario trabaja con lo suyo.
+  if (ctx.name === 'podman') return podmanState(sys, ctx.sh.user)
   if (!sys.services.get('docker')?.active) {
     ctx.err('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n')
     return undefined
@@ -441,7 +456,7 @@ async function start(host: System, st: DockerState, c: Container): Promise<void>
     prepareImageFs(cs, c.image)
     c.prepared = true
   }
-  applyMounts(cs, host, c.mounts)
+  applyMounts(cs, host, c.mounts, st.root, st.podman)
   // Los vecinos: el host y los contenedores de las mismas redes.
   cs.lab = [host, ...peersOf(st, c).map((o) => o.sys!)]
   for (const o of peersOf(st, c)) if (!o.sys!.lab.includes(cs)) o.sys!.lab.push(cs)
@@ -562,7 +577,7 @@ function removeContainer(host: System, st: DockerState, c: Container, volumes: b
 function removeVolume(host: System, st: DockerState, name: string) {
   st.volumes.delete(name)
   try {
-    host.vfs.removeTree(`/var/lib/docker/volumes/${name}`, ROOT_CRED)
+    host.vfs.removeTree(`${st.root}/volumes/${name}`, ROOT_CRED)
   } catch {
     // ya no estaba
   }
@@ -628,24 +643,55 @@ async function checkHealth(c: Container) {
 // Puertos publicados, procesos y listados del host
 // ---------------------------------------------------------------------------------------
 
+/** Podman sin root: un almacén por usuario. */
+const PODMAN = new WeakMap<System, Map<string, DockerState>>()
+
+export function podmanState(sys: System, user: string): DockerState {
+  let m = PODMAN.get(sys)
+  if (!m) PODMAN.set(sys, (m = new Map()))
+  let st = m.get(user)
+  if (!st) {
+    const u = sys.users.get(user)
+    const home = u?.home ?? '/root'
+    const root = user === 'root' ? '/var/lib/containers/storage' : `${home}/.local/share/containers/storage`
+    st = { images: [], containers: [], volumes: new Map(), networks: new Map(), seq: 0, apps: dockerState(sys).apps, root, podman: user === 'root' ? undefined : { user, uid: u?.uid ?? 1000, gid: u?.gid ?? 1000, home } }
+    const now = new Date(Date.now() - 3600_000).toISOString()
+    st.networks.set('podman', { name: 'podman', id: hex64(`${sys.hostname}:podman:${user}`), driver: 'bridge', subnet: '10.88.0.0/16', gateway: '10.88.0.1', prefix: 16, created: now, labels: {}, internal: false, builtin: true, iface: user === 'root' ? 'podman0' : '', next: 2 })
+    st.networks.set('bridge', st.networks.get('podman')!)
+    st.networks.set('host', { name: 'host', id: hex64(`${sys.hostname}:phost:${user}`), driver: 'host', subnet: '', gateway: '', prefix: 0, created: now, labels: {}, internal: false, builtin: true, iface: '', next: 0 })
+    st.networks.set('none', { name: 'none', id: hex64(`${sys.hostname}:pnone:${user}`), driver: 'none', subnet: '', gateway: '', prefix: 0, created: now, labels: {}, internal: false, builtin: true, iface: '', next: 0 })
+    m.set(user, st)
+  }
+  return st
+}
+
+/** Todos los almacenes del equipo: el de Docker (si el servicio corre) y los de Podman. */
+function allStates(host: System): DockerState[] {
+  const out: DockerState[] = []
+  const d = STATE.get(host)
+  if (d && host.services.get('docker')?.active) out.push(d)
+  for (const p of PODMAN.get(host)?.values() ?? []) out.push(p)
+  return out
+}
+
 function runningOn(host: System): Container[] {
-  const st = STATE.get(host)
-  if (!st || !host.services.get('docker')?.active) return []
-  return st.containers.filter((c) => c.state === 'running' && c.sys)
+  return allStates(host).flatMap((st) => st.containers.filter((c) => c.state === 'running' && c.sys))
 }
 
 PORT_FORWARDS.push((host, port) => {
   for (const c of runningOn(host)) {
     const p = c.ports.find((x) => x.hostPort === port && x.proto === 'tcp')
     if (p) {
-      const net = STATE.get(host)!.networks.get(c.networks[0]?.network ?? 'bridge')
+      const net = c.owner.networks.get(c.networks[0]?.network ?? 'bridge')
       return { sys: c.sys!, ip: c.networks[0]?.ip ?? '', port: p.containerPort, via: net?.gateway ?? '172.17.0.1' }
     }
   }
   return undefined
 })
 
-INBOUND_BYPASS.push((target, port, proto) => runningOn(target).some((c) => c.ports.some((p) => p.hostPort === port && p.proto === proto)))
+// Docker abre los puertos publicados con sus propias reglas (sin pasar por firewalld ni ufw).
+// Podman sin root no: sus puertos son sockets comunes del usuario y el firewall los filtra.
+INBOUND_BYPASS.push((target, port, proto) => runningOn(target).some((c) => !c.owner.podman && c.ports.some((p) => p.hostPort === port && p.proto === proto)))
 
 SERVERS.push((host, port) => {
   for (const c of runningOn(host)) {
@@ -653,10 +699,39 @@ SERVERS.push((host, port) => {
     if (!p) continue
     const ep = endpointAt(c.sys!, p.containerPort, c.networks[0]?.ip ?? '0.0.0.0')
     if (!ep) return { name: 'docker-proxy', handle: () => ({ status: 502, headers: [], body: '', reset: true }) }
-    const net = STATE.get(host)!.networks.get(c.networks[0]?.network ?? 'bridge')
+    const net = c.owner.networks.get(c.networks[0]?.network ?? 'bridge')
     return { name: ep.name, handle: (req) => ep.handle({ ...req, clientIp: net?.gateway ?? '172.17.0.1', localIp: c.networks[0]?.ip ?? '', port: p.containerPort }) }
   }
   return undefined
+})
+
+// La API del registro (registry:3): /v2/, /v2/_catalog y /v2/REPO/tags/list.
+SERVERS.push((sys, port) => {
+  if (sys.containerInfo === undefined || port !== 5000) return undefined
+  const host = sys.lab[0]
+  const c = host ? runningOn(host).find((x) => x.sys === sys && x.image.kind === 'registry') : undefined
+  const st = c?.owner
+  if (!c || !st) return undefined
+  const store = () => {
+    const m = c.mounts.find((x) => x.target === '/var/lib/registry')
+    const vol = m && m.type === 'volume' ? st.volumes.get(m.source) : undefined
+    return vol?.registry ?? (c as Container & { reg?: Map<string, LocalImage> }).reg ?? new Map<string, LocalImage>()
+  }
+  const json = (status: number, body: unknown) => ({ status, headers: [['Content-Type', 'application/json; charset=utf-8'], ['Docker-Distribution-Api-Version', 'registry/2.0']] as [string, string][], body: JSON.stringify(body) + '\n' })
+  return {
+    name: 'registry',
+    handle: (req) => {
+      const refs = [...store().keys()]
+      if (req.path === '/v2/' || req.path === '/v2') return json(200, {})
+      if (req.path.startsWith('/v2/_catalog')) return json(200, { repositories: [...new Set(refs.map((r) => r.slice(0, r.lastIndexOf(':'))))].sort() })
+      const m = /^\/v2\/(.+)\/tags\/list$/.exec(req.path)
+      if (m) {
+        const tags = refs.filter((r) => r.slice(0, r.lastIndexOf(':')) === m[1]).map((r) => r.slice(r.lastIndexOf(':') + 1))
+        return tags.length ? json(200, { name: m[1], tags }) : json(404, { errors: [{ code: 'NAME_UNKNOWN', message: 'repository name not known to registry', detail: { name: m[1] } }] })
+      }
+      return json(404, { errors: [{ code: 'NOT_FOUND', message: 'page not found' }] })
+    },
+  }
 })
 
 SERVICE_LISTEN['docker'] = (sys) =>
@@ -667,6 +742,21 @@ SERVICE_LISTEN['docker'] = (sys) =>
 
 SERVICE_CHECKS['docker'] = (ctx) => {
   const sys = ctx.sys
+  // /etc/docker/daemon.json se lee al arrancar: si el JSON está roto, el servicio no arranca.
+  let conf: Record<string, unknown> = {}
+  try {
+    const text = sys.vfs.readFile('/etc/docker/daemon.json', ROOT_CRED)
+    try {
+      conf = JSON.parse(text) as Record<string, unknown>
+    } catch (e) {
+      return `unable to configure the Docker daemon with file /etc/docker/daemon.json: ${String((e as Error).message).replace(/^JSON\.parse: |^Unexpected token/, 'invalid character')}`
+    }
+  } catch {
+    // sin daemon.json: la configuración por defecto
+  }
+  const known = ['insecure-registries', 'registry-mirrors', 'log-driver', 'log-opts', 'data-root', 'live-restore', 'dns', 'default-address-pools', 'bip', 'userland-proxy', 'iptables', 'debug', 'storage-driver', 'features', 'exec-opts', 'max-concurrent-downloads']
+  const bad = Object.keys(conf).find((k) => !known.includes(k))
+  if (bad) return `unable to configure the Docker daemon with file /etc/docker/daemon.json: the following directives don't match any configuration option: ${bad}`
   if (!sys.services.get('containerd')?.active) {
     const cd = sys.services.get('containerd')
     if (cd) {
@@ -676,6 +766,7 @@ SERVICE_CHECKS['docker'] = (ctx) => {
     }
   }
   const st = dockerState(sys)
+  st.insecure = Array.isArray(conf['insecure-registries']) ? (conf['insecure-registries'] as string[]) : []
   ensureIface(sys, st.networks.get('bridge')!, true)
   // Al arrancar el servicio vuelven los contenedores con restart always (y unless-stopped que no se pararon a mano).
   const prev = st.ready
@@ -763,6 +854,11 @@ function commandText(c: Container): string {
 }
 
 function imageShown(c: Container): string {
+  // Podman muestra siempre el nombre completo (docker.io/library/nginx:1.31).
+  if (c.owner.root.includes('containers/storage')) {
+    const r = parseRef(c.imageRef)
+    return r ? `${r.registry}/${r.path}:${r.tag}` : c.imageRef
+  }
   return c.image.refs.includes(normRef(c.imageRef) ?? '') ? c.imageRef.replace(/:latest$/, (x) => (c.imageRef.endsWith(':latest') ? x : '')) : short(c.image.id)
 }
 
@@ -1050,7 +1146,11 @@ export function pullImage(ctx: CommandContext, st: DockerState, ref: string, qui
       ctx.err(`Error response from daemon: Get "https://${r.registry}/v2/": dial tcp ${r.registry.replace(/:\d+$/, '')}: connect: connection refused\n`)
       return undefined
     }
-    const img = reg.get(shown)
+    if (needsTls(st, r.registry)) {
+      ctx.err(`Error response from daemon: Get "https://${r.registry}/v2/": http: server gave HTTP response to HTTPS client\n`)
+      return undefined
+    }
+    const img = reg.get(`${r.path}:${r.tag}`)
     if (!img) {
       ctx.err(`Error response from daemon: manifest for ${shown} not found: manifest unknown: manifest unknown\n`)
       return undefined
@@ -1085,6 +1185,13 @@ export function pullImage(ctx: CommandContext, st: DockerState, ref: string, qui
 }
 
 /** Las imágenes de un registro privado (registry:3) que corre en algún equipo del laboratorio. */
+/** Docker habla HTTPS con los registros, salvo localhost o los de insecure-registries. */
+function needsTls(st: DockerState, where: string): boolean {
+  const h = where.split(':')[0]
+  if (h === 'localhost' || h.startsWith('127.')) return false
+  return !(st.insecure ?? []).includes(where)
+}
+
 function privateRegistry(sys: System, where: string): Map<string, LocalImage> | undefined {
   const [h, p] = where.split(':')
   const port = Number(p ?? 443)
@@ -1190,6 +1297,7 @@ export function createContainer(st: DockerState, s: CreateSpec): Container | str
     prepared: false,
     hostPids: [],
     compose: s.compose,
+    owner: st,
   }
   st.containers.push(c)
   return c
@@ -1270,8 +1378,9 @@ async function cmdRun(ctx: CommandContext, st: DockerState, args: string[], crea
   }
   let img = o.pull === 'always' ? undefined : findLocal(st, o.image)
   if (!img) {
-    if (o.pull !== 'always') ctx.err(`Unable to find image '${normRef(o.image) ?? o.image}' locally\n`)
-    const pulled = pullImage({ ...ctx, out: (s: string) => ctx.err(s) } as CommandContext, st, o.image, false, true)
+    const pod = ctx.name === 'podman'
+    if (o.pull !== 'always' && !pod) ctx.err(`Unable to find image '${normRef(o.image) ?? o.image}' locally\n`)
+    const pulled = pullImage({ ...ctx, out: (s: string) => ctx.err(s) } as CommandContext, st, o.image, pod, true)
     if (!pulled) return 125
     img = pulled
   }
@@ -1537,7 +1646,7 @@ function inspectContainer(st: DockerState, c: Container): unknown {
       Memory: Math.round((c.memoryMb ?? 0) * 1024 * 1024),
       NanoCpus: Math.round((c.cpus ?? 0) * 1e9),
     },
-    Mounts: c.mounts.map((m) => (m.type === 'volume' ? { Type: 'volume', Name: m.source, Source: `/var/lib/docker/volumes/${m.source}/_data`, Destination: m.target, Driver: 'local', Mode: m.ro ? 'ro' : 'z', RW: !m.ro, Propagation: '' } : { Type: m.type, Source: m.source, Destination: m.target, Mode: m.ro ? 'ro' : '', RW: !m.ro, Propagation: 'rprivate' })),
+    Mounts: c.mounts.map((m) => (m.type === 'volume' ? { Type: 'volume', Name: m.source, Source: volDir(st, m.source), Destination: m.target, Driver: 'local', Mode: m.ro ? 'ro' : 'z', RW: !m.ro, Propagation: '' } : { Type: m.type, Source: m.source, Destination: m.target, Mode: m.ro ? 'ro' : '', RW: !m.ro, Propagation: 'rprivate' })),
     Config: { Hostname: c.hostname, User: c.user ?? '', ExposedPorts: Object.fromEntries(c.image.config.exposed.map((e) => [e, {}])), Env: Object.entries(c.env).map(([k, v]) => `${k}=${v}`), Cmd: c.cmd, Image: c.imageRef, Volumes: c.image.config.volumes.length ? Object.fromEntries(c.image.config.volumes.map((v) => [v, {}])) : null, WorkingDir: c.workdir ?? '', Entrypoint: c.entrypoint.length ? c.entrypoint : null, Labels: c.labels, ...(c.healthcheck ? { Healthcheck: { Test: c.healthcheck.test } } : {}) },
     NetworkSettings: {
       Ports: Object.fromEntries([...c.image.config.exposed.map((e) => [e, null]), ...c.ports.map((p) => [`${p.containerPort}/${p.proto}`, [{ HostIp: p.hostIp, HostPort: String(p.hostPort) }, ...(p.hostIp === '0.0.0.0' ? [{ HostIp: '::', HostPort: String(p.hostPort) }] : [])]])]),
@@ -1763,7 +1872,7 @@ function cmdVolume(ctx: CommandContext, st: DockerState, args: string[]): number
     case 'create': {
       const name = positional(rest, ['-d', '--driver', '--label', '-o', '--opt'])[0] ?? hex64(`vol:${vnow()}`)
       if (!st.volumes.has(name)) st.volumes.set(name, { name, created: new Date().toISOString(), labels: {}, anonymous: false })
-      host.vfs.mkdirp(`/var/lib/docker/volumes/${name}/_data`, ROOT_CRED)
+      host.vfs.mkdirp(volDir(st, name), ROOT_CRED)
       ctx.out(`${name}\n`)
       return 0
     }
@@ -1785,7 +1894,7 @@ function cmdVolume(ctx: CommandContext, st: DockerState, args: string[]): number
           ctx.err(`Error response from daemon: get ${n}: no such volume\n`)
           return 1
         }
-        out.push({ CreatedAt: v.created.replace(/\.\d+Z$/, 'Z'), Driver: 'local', Labels: v.labels, Mountpoint: `/var/lib/docker/volumes/${v.name}/_data`, Name: v.name, Options: null, Scope: 'local' })
+        out.push({ CreatedAt: v.created.replace(/\.\d+Z$/, 'Z'), Driver: 'local', Labels: v.labels, Mountpoint: volDir(st, v.name), Name: v.name, Options: null, Scope: 'local' })
       }
       printJson(ctx, out, opt(rest, '-f', '--format'))
       return 0
@@ -1991,9 +2100,13 @@ function cmdPush(ctx: CommandContext, st: DockerState, ref: string): number {
     ctx.err(`The push refers to repository [${r.registry}/${r.path}]\nGet "https://${r.registry}/v2/": dial tcp: connect: connection refused\n`)
     return 1
   }
+  if (needsTls(st, r.registry)) {
+    ctx.err(`The push refers to repository [${r.registry}/${r.path}]\nGet "https://${r.registry}/v2/": http: server gave HTTP response to HTTPS client\n`)
+    return 1
+  }
   const shown = `${displayRepo(r)}:${r.tag}`
   img.digest ??= `sha256:${hex64(img.id + 'digest')}`
-  reg.set(shown, { ...img, refs: [shown] })
+  reg.set(`${r.path}:${r.tag}`, { ...img, refs: [shown] })
   let out = `The push refers to repository [${r.registry}/${r.path}]\n`
   for (let k = 0; k < Math.min(img.layers, 6); k++) out += `${hex64(img.id + k).slice(0, 12)}: Pushed\n`
   out += `${r.tag}: digest: ${img.digest} size: ${1200 + img.layers * 180}\n`
@@ -2062,7 +2175,7 @@ register('docker', {
       ctx.out(`Server: Docker Engine - Community\n Engine:\n  Version:          ${DOCKER_VERSION}\n  API version:      1.52 (minimum version 1.24)\n  Go version:       go1.25.4\n  Git commit:       e5f9a1c\n  OS/Arch:          linux/amd64\n containerd:\n  Version:          v${CONTAINERD_VERSION}\n runc:\n  Version:          1.3.3\n docker-init:\n  Version:          0.19.0\n`)
       return 0
     }
-    await STATE.get(ctx.sys)?.ready
+    if (ctx.name !== 'podman') await STATE.get(ctx.sys)?.ready
     const st = daemon(ctx)
     if (!st) return 1
     await tick(ctx.sys, st)
@@ -2140,13 +2253,18 @@ register('docker', {
         }
         ctx.err(`docker: unknown command: docker image ${c0 ?? ''}\n`)
         return 1
-      case 'pull':
-        if (!c0) {
+      case 'pull': {
+        const ref = positional(rest, ['--platform'])[0]
+        const q = rest.includes('-q') || rest.includes('--quiet')
+        if (!ref) {
           ctx.err("docker: 'docker pull' requires 1 argument\n")
           return 1
         }
-        if (!c0.includes(':') && !c0.includes('@')) ctx.out('Using default tag: latest\n')
-        return pullImage(ctx, st, c0) ? 0 : 1
+        if (!ref.includes(':') && !ref.includes('@') && !q) ctx.out('Using default tag: latest\n')
+        const got = pullImage(ctx, st, ref, q)
+        if (got && q) ctx.out(`${parseRef(ref)?.registry}/${parseRef(ref)?.path}:${parseRef(ref)?.tag}\n`)
+        return got ? 0 : 1
+      }
       case 'rmi':
         return cmdRmi(ctx, st, positional(rest, []), rest.includes('-f') || rest.includes('--force'))
       case 'tag': {
@@ -2203,7 +2321,7 @@ register('docker', {
           }
           const v = st.volumes.get(r)
           if (v) {
-            out.push({ CreatedAt: v.created, Driver: 'local', Labels: v.labels, Mountpoint: `/var/lib/docker/volumes/${v.name}/_data`, Name: v.name, Scope: 'local' })
+            out.push({ CreatedAt: v.created, Driver: 'local', Labels: v.labels, Mountpoint: volDir(st, v.name), Name: v.name, Scope: 'local' })
             continue
           }
           if (!fmt) ctx.out('[]\n')
@@ -2294,7 +2412,7 @@ System.initHooks.push((sys, state) => {
   for (const ref of d.imagenes) catalogImage(st, ref)
   for (const v of d.volumenes) {
     st.volumes.set(v, { name: v, created: new Date(sys.bootTime).toISOString(), labels: {}, anonymous: false })
-    sys.vfs.mkdirp(`/var/lib/docker/volumes/${v}/_data`, ROOT_CRED)
+    sys.vfs.mkdirp(volDir(st, v), ROOT_CRED)
   }
   for (const n of d.redes) if (!st.networks.has(n)) ensureIface(sys, newNetwork(st, n), true)
   if (!d.contenedores.length) return
